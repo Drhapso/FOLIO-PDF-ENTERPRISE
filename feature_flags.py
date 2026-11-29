@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 FEATURE_FLAGS_KEY = "feature_flags"
+LOCAL_ADMINS_KEY = "local_admin_accounts"
 VALID_FEATURE_STATES = ("enabled", "development", "maintenance")
 STATE_LABELS = {
     "development": "Función en desarrollo",
@@ -61,6 +62,14 @@ def load_or_create_secret(path: Path, env_var: str = "EVA_SECRET_KEY") -> bytes:
             except OSError:
                 pass
     return secret_text.encode("utf-8")
+
+
+def hash_pbkdf2_password(password: str, rounds: int = 200_000) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    salt_b64 = base64.urlsafe_b64encode(salt).decode("ascii")
+    digest_b64 = base64.urlsafe_b64encode(digest).decode("ascii")
+    return f"pbkdf2_sha256${rounds}${salt_b64}${digest_b64}"
 
 
 def verify_pbkdf2_password(password: str, encoded: str) -> bool:
@@ -120,7 +129,18 @@ def authenticate_admin(root: Path, username: str, password: str) -> dict[str, An
                 "role": "admin",
             }
 
-    # 2. Autenticación institucional compartida con la base de administradores FALCON
+    # 2. Cuentas de administrador locales del equipo en instance/platform.sqlite3 (tabla settings)
+    local_user = _load_local_admins(root).get(clean_user.lower())
+    if local_user and local_user.get("active", True):
+        if verify_pbkdf2_password(password, str(local_user.get("password_hash") or "")):
+            return {
+                "username": str(local_user.get("username") or clean_user.lower()),
+                "nombre_completo": str(local_user.get("nombre_completo") or clean_user).upper(),
+                "role": "admin",
+                "source": "local_db",
+            }
+
+    # 3. Autenticación institucional compartida con la base de administradores FALCON
     for db_path in _candidate_falcon_dbs(root):
         if not db_path.is_file():
             continue
@@ -176,6 +196,64 @@ def _db_path(root: Path) -> Path:
     data_dir = root / "instance"
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir / "platform.sqlite3"
+
+
+def _load_local_admins(root: Path) -> dict[str, dict[str, Any]]:
+    db_file = _db_path(root)
+    if not db_file.is_file():
+        return {}
+    with _FLAGS_LOCK:
+        try:
+            with closing(sqlite3.connect(db_file, timeout=10)) as db:
+                row = db.execute(
+                    "SELECT value FROM settings WHERE key = ?",
+                    (LOCAL_ADMINS_KEY,),
+                ).fetchone()
+                if not row or not row[0]:
+                    return {}
+                raw = json.loads(row[0])
+                return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+
+def upsert_local_admin(
+    root: Path,
+    username: str,
+    password: str,
+    *,
+    nombre_completo: str = "ADMINISTRADOR LOCAL EVA PDF",
+) -> dict[str, Any]:
+    """Crea o actualiza la contraseña de un administrador local en platform.sqlite3."""
+    clean_user = (username or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._-]{3,40}", clean_user):
+        raise ValueError("El usuario administrador debe tener entre 3 y 40 caracteres alfanuméricos (., _, -).")
+    if not password or len(password) < 8:
+        raise ValueError("La contraseña debe tener al menos 8 caracteres.")
+
+    accounts = _load_local_admins(root)
+    accounts[clean_user] = {
+        "username": clean_user,
+        "nombre_completo": " ".join(str(nombre_completo or clean_user).split()).strip()[:80].upper(),
+        "password_hash": hash_pbkdf2_password(password),
+        "active": True,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    db_file = _db_path(root)
+    with _FLAGS_LOCK:
+        with closing(sqlite3.connect(db_file, timeout=10)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA busy_timeout=10000")
+            db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            with db:
+                db.execute(
+                    "INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (LOCAL_ADMINS_KEY, json.dumps(accounts, ensure_ascii=False)),
+                )
+    return {
+        "username": clean_user,
+        "nombre_completo": accounts[clean_user]["nombre_completo"],
+    }
 
 
 def _sanitize_flags_dict(raw: Any) -> dict[str, dict[str, str]]:
@@ -299,3 +377,18 @@ def blocked_error_message(info: dict[str, str]) -> str:
     if info.get("state") == "maintenance":
         return f"{label}: esta función presenta ajustes técnicos y se encuentra temporalmente inhabilitada por el administrador."
     return f"{label}: esta función se encuentra temporalmente inhabilitada por el administrador."
+
+
+if __name__ == "__main__":
+    import argparse
+    import getpass
+
+    parser = argparse.ArgumentParser(description="Gestión de credenciales de administrador local de EVA PDF.")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--username", default="admin")
+    parser.add_argument("--name", default="ADMINISTRADOR LOCAL EVA PDF")
+    parser.add_argument("--password", default="")
+    args = parser.parse_args()
+    pwd = args.password or getpass.getpass(f"Contraseña para '{args.username}': ")
+    created = upsert_local_admin(args.root.resolve(), args.username, pwd, nombre_completo=args.name)
+    print(f"Administrador local listo: {created['username']} ({created['nombre_completo']})")

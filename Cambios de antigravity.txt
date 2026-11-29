@@ -5239,3 +5239,640 @@ const BULK_TOOLS=new Set([...BATCH_TOOLS,"merge","images_to_pdf","dossier","sema
   - `node --check static/app.js` y `node --check static/copilot.js` -> OK (exit 0).
   - `.\.venv\Scripts\python.exe -m unittest tests.test_admin_feature_flags tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_no_document_tables -v` -> 4/4 pruebas OK.
 --------------------------------------------------------------------------------
+
+[CAMBIO-030] - 2026-11-29 12:36 - Motor unificado local Office <==> PDF (clean-room inspirado en Adobe Acrobat / PDFgear, sin DLLs propietarios)
+- **Resumen / Motivo:**
+  Se implementó en EVA PDF Enterprise una mejora integral del motor bidireccional `Office <==> PDF` manteniendo 100 % procesamiento local y sin utilizar binarios ni licencias propietarias externas, clonando en *clean-room* los patrones de reconstrucción documental analizados en Solid Framework (Acrobat) y PDFgear y firmando los documentos resultantes con metadatos propios de EVA PDF Enterprise.
+  1. Se creó `engines/eva_office_model.py` con mapeo tipográfico explícito (`FONT_MAPPER_TABLE` / `map_office_font`), firma de metadatos propios (`stamp_eva_metadata`), detección de tablas nativas sin bordes reutilizando `engines.vectors_and_tables._detect_borderless_tables`, tipado seguro de celdas Excel (`parse_typed_excel_value` preservando protección contra inyección de fórmulas `=1+1`), extracción de imágenes independientes (`extract_independent_images`), OCR híbrido en regiones de páginas mixtas (`detect_mixed_scan_regions` / `extract_mixed_region_content`), detección multipágina de encabezados/pies repetidos (`detect_repeated_headers_footers`) y agrupación de párrafos nativos (`group_native_paragraphs`).
+  2. Se integró el modelo unificado en `office_export.py` para `word_document` (modo `flow` con párrafos, cabeceras/pies en `section.header`/`section.footer`, tablas no flotantes e imágenes separadas, preservando `retain`), `excel_document` (tablas sin bordes + celdas tipadas) y `powerpoint_document` (modo `flow` con cuadros de texto agrupados por párrafo e imágenes independientes), además del helper compartido `_augment_mixed_page`.
+  3. Se actualizó `pdf_engine.py`, `engines/registry.py`, `server.py` y `static/app.js` para ampliar formatos Office (`.doc`, `.xls`, `.ppt`, `.rtf` con validación OLE2/RTF anti-macros y anti-objetos incrustados) e incorporar el enrutador local de doble motor en `convert_office`: detección de Microsoft Office instalado vía registro (`detect_ms_office_apps`), automatización COM local aislada sin macros (`_convert_office_ms_com` en subproceso PowerShell con timeout y cierre garantizado en `finally`) y respaldo/prioridad con LibreOffice headless aislado (`_convert_office_libreoffice`). Nota de arquitectura: `static/app.js` fue actualizado conservando `CLIENT_BUILD` actual (`2026-11-25-admin-features-1`), y el aislamiento de subprocesos/limpieza temporal de `server.py` y `office-profile` permanece intacto.
+- **Archivos modificados / creados:**
+  - `engines/eva_office_model.py` (creado)
+  - `office_export.py` (modificado)
+  - `pdf_engine.py` (modificado)
+  - `engines/registry.py` (modificado)
+  - `server.py` (modificado)
+  - `static/app.js` (modificado)
+  - `tests/test_office_enhancements.py` (creado)
+- **Detalle de implementación para GitHub Copilot Chat:**
+
+  Archivo: `engines/eva_office_model.py` (creado)
+  - Expone `FONT_MAPPER_TABLE`, `map_office_font`, `stamp_eva_metadata`, `parse_typed_excel_value`, `detect_native_borderless_tables`, `extract_independent_images`, `detect_mixed_scan_regions`, `extract_mixed_region_content`, `detect_repeated_headers_footers` y `group_native_paragraphs`.
+
+  Archivo: `office_export.py`
+  <<< SEARCH
+  def font_name(span: dict) -> str:
+      name = span.get("font", "Arial").split("+")[-1]
+      for prefix, family in (("Arial", "Arial"), ("TimesNewRoman", "Times New Roman"),
+                             ("CourierNew", "Courier New"), ("Calibri", "Calibri"),
+                             ("Cambria", "Cambria")):
+          if name.startswith(prefix):
+              return family
+      return name.replace("-BoldItalic", "").replace("-Bold", "").replace("-Italic", "")
+  === REPLACE
+  def font_name(span: dict) -> str:
+      from engines.eva_office_model import map_office_font
+
+      return map_office_font(span.get("font", "Arial"))
+  >>> END
+
+  <<< SEARCH
+  def page_layout(page: pdf.Page, config: dict) -> dict:
+      from pdf_engine import render
+  === REPLACE
+  def page_layout(page: pdf.Page, config: dict, *, detect_borderless: bool = True) -> dict:
+      from engines.eva_office_model import detect_native_borderless_tables
+      from pdf_engine import render
+  >>> END
+
+  <<< SEARCH
+          tables.append({"bbox": table.bbox, "xs": xs, "ys": ys, "cells": grid})
+  === REPLACE
+          tables.append({"bbox": table.bbox, "xs": xs, "ys": ys, "cells": grid, "mode": "ruled"})
+      if detect_borderless:
+          for b_tbl in detect_native_borderless_tables(page, tables):
+              if len(b_tbl["xs"]) <= 64:
+                  tables.append(b_tbl)
+  >>> END
+  - Además en `office_export.py` se agregaron `_augment_mixed_page` y `_emit_word_paragraph`, el parámetro `floating: bool = True` en `word_table`, soporte de `layout_mode="flow"` nativo con cabeceras/pies e imágenes independientes en `word_document` y `powerpoint_document`, y tipado seguro `parse_typed_excel_value` + `stamp_eva_metadata` en `word_document`, `excel_document` y `powerpoint_document`.
+
+  Archivo: `engines/registry.py`
+  <<< SEARCH
+  LEGACY_OFFICE_TYPES = frozenset({".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"})
+  === REPLACE
+  LEGACY_OFFICE_TYPES = frozenset({".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".rtf", ".odt", ".ods", ".odp"})
+  >>> END
+
+  Archivo: `server.py`
+  <<< SEARCH
+                  elif suffix in (".docx", ".xlsx", ".pptx") and not header.startswith(b"PK\x03\x04"):
+                      raise ProcessingError(f"{prefix}El archivo de Office no tiene formato OpenXML válido.", 422)
+  === REPLACE
+                  elif suffix in (".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp") and not header.startswith(b"PK\x03\x04"):
+                      raise ProcessingError(f"{prefix}El archivo de Office no tiene formato OpenXML/ODF válido.", 422)
+                  elif suffix in (".doc", ".xls", ".ppt") and not header.startswith(b"\xd0\xcf\x11\xe0"):
+                      raise ProcessingError(f"{prefix}El archivo Office clásico no tiene cabecera OLE2 válida.", 422)
+                  elif suffix == ".rtf" and not header.lstrip().startswith(b"{\\rtf"):
+                      raise ProcessingError(f"{prefix}El archivo RTF no tiene cabecera válida.", 422)
+  >>> END
+
+  Archivo: `pdf_engine.py`
+  <<< SEARCH
+  OFFICE_TYPES = {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+  === REPLACE
+  OFFICE_TYPES = {".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".rtf", ".odt", ".ods", ".odp"}
+  >>> END
+  - En `pdf_engine.py` se añadieron `detect_ms_office_apps`, `_convert_office_ms_com`, `_convert_office_libreoffice`, actualización de `capabilities` (`office_engines`), validación OLE2/RTF en `validate_office`, enrutamiento `engine="auto"|"ms_office"|"libreoffice"` en `convert_office`, y validación de `layout_mode` y `office_engine` en `validate_options`.
+
+  Archivo: `static/app.js`
+  <<< SEARCH
+    {id:"office_to_pdf",name:"Office a PDF",icon:"W",category:"convert",level:"advanced",desc:"Convierte Word, Excel, PowerPoint y OpenDocument.",detail:"Transforma documentos Office y OpenDocument mediante LibreOffice local, con opción para vectorizar capturas incrustadas.",io:"Entrada: .docx/.xlsx/.pptx/.odt · Salida: PDF",requires:"office",accept:".docx,.xlsx,.pptx,.odt,.ods,.odp"},
+  === REPLACE
+    {id:"office_to_pdf",name:"Office a PDF",icon:"W",category:"convert",level:"advanced",desc:"Convierte Word, Excel, PowerPoint, RTF y OpenDocument.",detail:"Transforma documentos Office y OpenDocument localmente (LibreOffice headless o Microsoft Office COM local sin macros), con opción para vectorizar capturas incrustadas.",io:"Entrada: .docx/.xlsx/.pptx/.doc/.xls/.ppt/.rtf/.odt · Salida: PDF",requires:"office",accept:".docx,.xlsx,.pptx,.doc,.xls,.ppt,.rtf,.odt,.ods,.odp"},
+  >>> END
+  - Se añadieron los controles `layout_mode`, `detect_borderless`, `typed_cells` y `office_engine` en `openTool` dentro de `static/app.js`.
+
+  Archivo: `tests/test_office_enhancements.py` (creado)
+  - 7 pruebas unitarias y de integración que validan normalización tipográfica, tipado seguro en Excel + blindaje contra `=1+1`, tablas nativas sin bordes, modo `flow` en Word (párrafos, cabeceras/pies repetidos, imágenes independientes, metadatos EVA PDF), modo `flow` en PowerPoint, detección de regiones mixtas + OCR regional y validación/enrutamiento dual Office→PDF.
+- **Verificación:**
+  - `node --check static/app.js` -> OK (exit 0).
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_office_enhancements tests.test_office_export tests.test_scan_office_bridge -v` -> 30/30 pruebas OK (153.862s).
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_platform.PlatformTests.test_health_and_page -v` -> 1/1 prueba OK (0.366s).
+--------------------------------------------------------------------------------
+
+## [CAMBIO-031] 2026-11-29 13:00 - Endurecimiento de conversion PDF a Word/Office, orden OOXML, cache CLIENT_BUILD y reinicio completo del servicio
+- **Resumen / Motivo**:
+  - Se diagnosticaron y corrigieron errores latentes en `pdf_to_docx` (y rutas compartidas `pdf_to_pptx` / `pdf_to_xlsx`):
+    1. En `office_export.py`, `add_redact_annot(span["bbox"], fill=False)` fallaba con `ValueError` (HTTP 422 en `worker.py`) ante spans de ancho/alto degenerado (`<= 0.2 pt`) o fuera de página. Se unificó con el helper `_add_safe_text_redactions`.
+    2. En `office_export.py` (`word_table`), `<w:tblPr>` insertaba `w:tblpPr`, `w:tblCellMar` y `w:tblBorders` después de `w:tblW`/`w:tblLayout`/`w:tblLook` (orden OOXML inválido), además de carecer de protección ante celdas solapadas/duplicadas de `find_tables()`, columnas/filas `<= 0` o `span["size"] <= 0`. Se reordenaron hijos de `<w:tblPr>`, se agregó seguimiento `occupied` de merges y normalización `_safe_font_size`.
+    3. En `word_document` (`office_export.py`), las tablas sobre páginas escaneadas en `layout_mode="flow"` usaban `floating=True` por defecto en lugar de `floating=(layout_mode != "flow")`, y en páginas híbridas en modo `flow` se omiten imágenes redundantes ya reconstruidas en `mixed_regions`.
+    4. En `engines/eva_office_model.py` (`extract_independent_images`), el cálculo `est_px * 4 > config["max_render_pixels"]` comparaba bytes RGBA contra el tope de píxeles (`16_000_000` por defecto), rechazando imágenes grandes válidas; ahora escala `eff_dpi` proporcionalmente (36..144 DPI) con margen de redondeo (`0.96`), además de validar `pix.width > 0` en `extract_mixed_region_content` y anchuras positivas en `_convert_borderless_to_office_table`.
+    5. En `engines/scan_office_bridge.py` (`_extract_shape_embedded_ocr`), se omiten figuras pequeñas (`< 14 px`) o sin tinta interior (`< 12 px` en `ink_mask`) para evitar llamadas vacías a Tesseract (`Image too small to scale!!`) y acelerar páginas ilustradas/escaneadas.
+    6. En `server.py`, se actualizó `CLIENT_BUILD` a `"2026-11-29-office-fix-1"` para invalidar caché de navegador tras cambios JS/backend y se amplió el registro seguro de rechazos del motor (`op`, `status`, `category`) sin exponer contenido documental.
+- **Archivos modificados**:
+  - `office_export.py` (modificado)
+  - `engines/eva_office_model.py` (modificado)
+  - `engines/scan_office_bridge.py` (modificado)
+  - `server.py` (modificado)
+  - `tests/test_office_enhancements.py` (modificado)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `office_export.py` (Lineas aprox. 1-35)
+  <<< SEARCH
+  from __future__ import annotations
+
+  import io
+  import re
+  from pathlib import Path
+
+  import pymupdf as pdf
+
+  _BULLET_RE = re.compile(r"^([•\-\*\u00b7\u2022\u25cf\u25aa\u25cb]|\(?\d+[\.\)]|\(?[a-zA-Z][\.\)])\s+(.*)$")
+  === REPLACE
+  from __future__ import annotations
+
+  import io
+  import math
+  import re
+  from pathlib import Path
+
+  import pymupdf as pdf
+
+  _BULLET_RE = re.compile(r"^([•\-\*\u00b7\u2022\u25cf\u25aa\u25cb]|\(?\d+[\.\)]|\(?[a-zA-Z][\.\)])\s+(.*)$")
+
+
+  def _safe_font_size(span: dict, default: float = 10.0) -> float:
+      """Normaliza tamaños tipográficos PDF para evitar divisiones por cero o errores de OOXML."""
+      raw = span.get("size", default)
+      try:
+          val = float(raw)
+      except (TypeError, ValueError):
+          return default
+      if not math.isfinite(val) or val <= 0.0:
+          return default
+      return max(0.5, val)
+
+
+  def _add_safe_text_redactions(backdrop: pdf.Page, lines: list[dict]) -> None:
+      """Agrega anotaciones de redacción solo para cajas válidas no degeneradas dentro de la página."""
+      page_rect = backdrop.rect
+      for line in lines:
+          for span in line.get("spans", []):
+              raw_bbox = span.get("bbox")
+              if not raw_bbox or len(raw_bbox) != 4:
+                  continue
+              r = pdf.Rect(raw_bbox) & page_rect
+              if not r.is_empty and r.width > 0.2 and r.height > 0.2:
+                  backdrop.add_redact_annot(r, fill=False)
+  >>> END
+  - Asimismo, en `office_export.py` reemplaza el cálculo de tamaño directo `span["size"]` por `_safe_font_size(span)` en `word_line_box`, `docx_runs`, `word_table`, `excel_document`, `style_excel_cell` y `ppt_runs`; usa `_add_safe_text_redactions(backdrop, lines)` en `word_document` y `powerpoint_document`; valida dimensiones mínimas finitas en `word_frame` y `word_table` (`properties.insert(0, position)` para `w:tblpPr`, `tblBorders` y `tblCellMar` antes de `w:tblLook`, y `occupied` para merges sin solapamiento); y pasa `floating=(layout_mode != "flow")` en tablas reconstruidas de escaneo en `word_document` evitando duplicar imágenes dentro de `mixed_regions` en modo `flow`.
+
+  Archivo: `engines/eva_office_model.py` (Lineas aprox. 201-235)
+  <<< SEARCH
+          est_px = rect.width * (144.0 / 72.0) * rect.height * (144.0 / 72.0)
+          if est_px * 4 > config.get("max_render_pixels", 60_000_000):
+              raise ProcessingError("Imagen embebida demasiado grande para exportar.")
+          png_bytes = page.get_pixmap(clip=rect, dpi=144, colorspace=pdf.csRGB, alpha=False).tobytes("png")
+  === REPLACE
+          est_px = math.ceil(rect.width * (144.0 / 72.0)) * math.ceil(rect.height * (144.0 / 72.0))
+          eff_dpi = 144
+          if est_px > max_pixels:
+              eff_dpi = max(36, int(144.0 * math.sqrt((max_pixels * 0.96) / max(1, est_px))))
+              if math.ceil(rect.width * (eff_dpi / 72.0)) * math.ceil(rect.height * (eff_dpi / 72.0)) > max_pixels:
+                  raise ProcessingError("Imagen embebida demasiado grande para exportar.")
+          pix = page.get_pixmap(clip=rect, dpi=eff_dpi, colorspace=pdf.csRGB, alpha=False)
+          if pix.width <= 0 or pix.height <= 0:
+              continue
+          png_bytes = pix.tobytes("png")
+  >>> END
+  - También en `engines/eva_office_model.py`: valida `any(b - a <= 0.5 ...)` en `_convert_borderless_to_office_table` y `if pix.width <= 0 or pix.height <= 0: return None` en `extract_mixed_region_content`.
+
+  Archivo: `engines/scan_office_bridge.py` (Lineas aprox. 634-648)
+  <<< SEARCH
+      for sh in shapes:
+          bx, by, x1, y1 = sh["bbox_px"]
+          bw, bh = x1 - bx, y1 - by
+          if bw * sx > pt_w * 0.55 or bh * sy > pt_h * 0.45:
+              continue
+          interior = sh["interior_eroded"][by:y1, bx:x1]
+          strict_inner = cv2.erode(interior, np.ones((7, 7), np.uint8), iterations=1)
+          if cv2.countNonZero(strict_inner) >= 40:
+              interior = strict_inner
+          if cv2.countNonZero(interior) < 40:
+              continue
+  === REPLACE
+      for sh in shapes:
+          bx, by, x1, y1 = sh["bbox_px"]
+          bw, bh = x1 - bx, y1 - by
+          if bw < 14 or bh < 14 or bw * sx > pt_w * 0.55 or bh * sy > pt_h * 0.45:
+              continue
+          interior = sh["interior_eroded"][by:y1, bx:x1]
+          strict_inner = cv2.erode(interior, np.ones((7, 7), np.uint8), iterations=1)
+          if cv2.countNonZero(strict_inner) >= 40:
+              interior = strict_inner
+          if cv2.countNonZero(interior) < 40:
+              continue
+          if cv2.countNonZero(cv2.bitwise_and(ink_mask[by:y1, bx:x1], interior)) < 12:
+              continue
+  >>> END
+
+  Archivo: `server.py` (Lineas aprox. 43 y 687-691)
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-25-admin-features-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-office-fix-1"
+  >>> END
+  <<< SEARCH
+              if not result["ok"]:
+                  if result.get("category"):
+                      LOG.warning("Trabajo rechazado por el motor: %s", result["category"])
+                  raise ProcessingError(result["error"], result["status"])
+  === REPLACE
+              if not result["ok"]:
+                  if result.get("category"):
+                      LOG.warning("Trabajo rechazado por el motor: op=%s status=%s category=%s",
+                                  operation, result.get("status"), result["category"])
+                  raise ProcessingError(result["error"], result["status"])
+  >>> END
+
+  Archivo: `tests/test_office_enhancements.py` (Lineas aprox. 205-260)
+  - Se agregó `test_word_resilience_degenerate_redactions_tblpr_order_and_large_image_scaling` para verificar orden XML `<w:tblPr>`, merges solapados seguros, `_add_safe_text_redactions` sobre spans degenerados y reescalado DPI en `extract_independent_images`.
+- **Verificación:**
+  - `node --check static/app.js` -> OK (exit 0).
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_office_enhancements tests.test_office_export tests.test_scan_office_bridge tests.test_platform -v` -> `Ran 73 tests in 157.951s -> OK`.
+  - Servicio completo reiniciado (`deploy\run-lan.ps1 -LocalOnly`, `PDF LAN | 127.0.0.1:8090 | build 2026-11-29-office-fix-1`) y verificado en vivo contra `http://127.0.0.1:8090/api/capabilities` (`HTTP 200`), `http://localhost:8090/api/capabilities` (`HTTP 200`) y `POST /api/process/pdf_to_docx` en modos `retain` y `flow` sobre PDF sintético y PDF real (`HTTP 200`, `bad_tblPr=[]`, `X-PDF-Cleanup: complete`).
+--------------------------------------------------------------------------------
+
+## [CAMBIO-032] 2026-11-29 13:34 - Empaquetado aislado de EVA PORTABLE SUITE 2 con LibreOffice Headless Mini
+- **Resumen / Motivo**:
+  - Se creó una prueba aislada completamente portable en `EVA PORTABLE SUITE 2/` dentro de la raíz del repositorio sin modificar la estructura ni el código fuente de EVA PDF.
+  - Incluye:
+    1. `EVA PORTABLE SUITE 2/EVA-PDF/`: Compilación standalone con PyInstaller (`EVA-PDF.exe` + dependencias Python/C++, `models/spa.traineddata`, `models/eng.traineddata`, `addons/pack-nmt`, `static/`, `templates/` y `config/site_config.json`).
+    2. `EVA PORTABLE SUITE 2/libreoffice-mini/`: Runtime podado de LibreOffice Headless (`2,657` archivos / `428.5 MB` frente a `13,900` archivos / `734.2 MB` de la suite completa), conservando `soffice.com`, `soffice.bin`, `mergedlo.dll`, filtros Writer/Calc/Impress/OOXML/ODF/RTF, ICU/Skia/UNO, `types.rdb`/`services.rdb` y licencias MPL-2.0 (`license.txt`, `LICENSE.html`), excluyendo ayuda, galerías, `extensions`, `xpdfimport`, Java/HSQLDB, `python-core`, asistentes, temas gráficos sobrantes y ejecutables GUI.
+    3. `EVA PORTABLE SUITE 2/EVA-Portable.ps1`, `Iniciar EVA Portable.bat` y `README-PORTABLE.txt`: Lanzador portable que antepone `libreoffice-mini\program` al `PATH` del proceso para que `shutil.which("soffice")` utilice automáticamente la instancia embebida sin rutas absolutas ni registro de Windows (usando puerto `8090` si está libre o `8095` como respaldo).
+- **Archivos modificados / creados**:
+  - `EVA PORTABLE SUITE 2/` (creado; directorio portable aislado con `EVA-PDF/`, `libreoffice-mini/`, `EVA-Portable.ps1`, `Iniciar EVA Portable.bat`, `README-PORTABLE.txt`)
+  - Ningún archivo fuente ni configuración de la estructura principal de EVA fue modificado.
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  - Para reproducir el paquete en otro equipo Windows x64:
+    1. Ejecutar `.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath ".\EVA PORTABLE SUITE 2" --workpath ".\runtime\_portable_work" ".\deploy\eva-pdf.spec"` y copiar `config\site_config.json` a `EVA PORTABLE SUITE 2\EVA-PDF\config\site_config.json`.
+    2. Copiar `C:\Program Files\LibreOffice` hacia `EVA PORTABLE SUITE 2\libreoffice-mini` excluyendo `help`, `readmes`, `share\extensions`, `share\gallery`, `share\xpdfimport`, `share\template`, `share\wizards`, `share\basic`, `share\Scripts`, `share\firebird`, `share\tipoftheday`, `share\autocorr`, `share\autotext`, `share\wordbook`, `share\config\images_*.zip` (salvo `images_colibre.zip`), `program\python-core-*`, `program\classes`, `program\shlxthdl`, `program\wizards`, `program\logs`, idiomas de `program\resource` distintos de `common/en/en_GB/es` y ejecutables/DLLs GUI/DB/Python/Java innecesarios.
+    3. Anteponer `%~dp0libreoffice-mini\program` al `PATH` en `EVA-Portable.ps1` / `Iniciar EVA Portable.bat` y lanzar `EVA-PDF.exe --host 127.0.0.1 --port <puerto>`.
+- **Verificación:**
+  - Prueba directa de `libreoffice-mini\program\soffice.com --headless --convert-to pdf` -> OK (`rc=0`) para `.docx`, `.xlsx`, `.pptx`, `.rtf`, `.odt`, `.ods`, `.odp`.
+  - Prueba aislada de la suite completa en puerto `8095` (`EVA-Portable.ps1 -NoBrowser -Port 8095`):
+    - `GET /api/capabilities` -> `build=2026-11-29-office-fix-1`, `office=True`, `office_engines.libreoffice=True`, `ocr=True`, `nmt=True`.
+    - `POST /api/process/office_to_pdf` (`office_engine="libreoffice"`) -> `HTTP 200`, `1` página PDF válida, `X-PDF-Cleanup=complete`.
+    - `POST /api/process/pdf_to_docx` (`layout_mode="flow"`) -> `HTTP 200`, `35,542` bytes, `X-PDF-Cleanup=complete`.
+  - Huella final medida: `EVA-PDF` (`2,376` archivos, `769.7 MB`) + `libreoffice-mini` (`2,657` archivos, `428.5 MB`) = `5,036` archivos, `1,198.2 MB` totales.
+--------------------------------------------------------------------------------
+
+## [CAMBIO-033] 2026-11-29 13:38 - Remocion del boton Admin en la suite portable (EVA PORTABLE SUITE 2)
+- **Resumen / Motivo**:
+  - Se retiró el botón `🔐 Admin` (`id="eva-admin-btn"`) de la barra superior de la interfaz principal exclusivamente dentro del paquete portable aislado (`EVA PORTABLE SUITE 2/EVA-PDF/templates/index.html`), manteniendo intacto `templates/index.html` del proyecto principal.
+  - `EVA PORTABLE SUITE 2/EVA-PDF/static/app.js` ya verifica `if (!btn) return;` y encadenamiento opcional (`?.`), por lo que no se producen errores en cliente.
+- **Archivos modificados**:
+  - `EVA PORTABLE SUITE 2/EVA-PDF/templates/index.html` (modificado)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `EVA PORTABLE SUITE 2/EVA-PDF/templates/index.html` (Lineas aprox. 84-88)
+  <<< SEARCH
+        <a href="#privacidad" class="header-privacy-link">Privacidad</a>
+        <button id="theme" class="icon-button" aria-label="Cambiar tema" title="Cambiar tema">◐</button>
+        <button type="button" id="eva-admin-btn" class="icon-button eva-admin-trigger" aria-label="Administrador de funciones" title="Acceso Administrador · Habilitar o inhabilitar funciones">🔐 Admin</button>
+      </div>
+  === REPLACE
+        <a href="#privacidad" class="header-privacy-link">Privacidad</a>
+        <button id="theme" class="icon-button" aria-label="Cambiar tema" title="Cambiar tema">◐</button>
+      </div>
+  >>> END
+- **Verificación:**
+  - Prueba en vivo sobre `EVA PORTABLE SUITE 2\EVA-Portable.ps1 -NoBrowser -Port 8095`: `GET /` -> `31,478` bytes, `has eva-admin-btn: False`, `has theme btn: True`.
+--------------------------------------------------------------------------------
+
+## [CAMBIO-034] 2026-11-29 13:51 - Sistema de auto-actualizacion con GitHub Releases y GitHub Actions
+- **Resumen / Motivo**:
+  - Se implementó el sistema completo de auto-actualización segura mediante GitHub Releases (`Drhapso/FOLIO-PDF-ENTERPRISE`) para EVA PDF y la suite portable (`EVA PORTABLE SUITE 2`):
+    1. `updater.py` (creado): validación de versiones semánticas (`parse_semver`), lista blanca HTTPS (`github.com`, `api.github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), verificación opcional de firma Ed25519 (`verify_manifest_signature`), descarga en `runtime/update-staging` con comprobación estricta `SHA-256` + protección Zip-Slip (`stage_update`), aplicación preservando `config/site_config.json`, `addons/`, `models/` e `instance/` (`apply_staged_archive_to_dir`), y script PowerShell separado (`launch_external_updater`) con respaldo y rollback automático tras liberar bloqueo de archivos en Windows.
+    2. `version.json` (creado): metadatos locales de versión (`app_version: "3.2.0"`, `channel: "stable"`, `github_repo: "Drhapso/FOLIO-PDF-ENTERPRISE"`).
+    3. `deploy/release_manifest.py` (creado): generador de `eva-core-win64.zip`, `manifest.json` firmado con `Ed25519` (`EVA_UPDATE_SIGNING_KEY` o `--generate-keys`) y `SHA256SUMS.txt`.
+    4. `.github/workflows/release-portable.yml` (creado): pipeline de GitHub Actions en `windows-latest` que ejecuta pruebas, compila con PyInstaller (`deploy/eva-pdf.spec`), firma y publica automáticamente `eva-core-win64.zip`, `manifest.json` y `SHA256SUMS.txt` en GitHub Releases al hacer push de tag `v*.*.*` o disparo manual (`workflow_dispatch`).
+    5. `server.py`, `deploy/eva-pdf.spec`, `templates/index.html`, `static/app.js`, `static/extended.css` (modificados): endpoints `/api/system/update-status`, `/api/system/update-check`, `/api/system/update-stage` y `/api/system/update-apply`, botón `🔄` y modal `#eva-update-dialog`, actualización de `CLIENT_BUILD` a `"2026-11-29-github-updater-1"`, e inclusión de `updater` + `version.json` en el build portable.
+    6. `EVA PORTABLE SUITE 2/EVA-PDF/` recompilada con el auto-actualizador y manteniendo retirado el botón `eva-admin-btn` en `EVA PORTABLE SUITE 2/EVA-PDF/templates/index.html`.
+- **Archivos modificados / creados**:
+  - `updater.py` (creado)
+  - `version.json` (creado)
+  - `deploy/release_manifest.py` (creado)
+  - `.github/workflows/release-portable.yml` (creado)
+  - `tests/test_updater.py` (creado)
+  - `deploy/eva-pdf.spec` (modificado)
+  - `server.py` (modificado)
+  - `templates/index.html` (modificado)
+  - `static/app.js` (modificado)
+  - `static/extended.css` (modificado)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/` (actualizado manteniendo remoción de `eva-admin-btn`)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `deploy/eva-pdf.spec`
+  <<< SEARCH
+  hiddenimports = [
+      "worker", "server", "performance", "advanced_tools", "extended_tools",
+      "acrobat_tools", "scan_editor", "export_names", "office_export",
+  ] + collect_submodules("engines")
+  === REPLACE
+  hiddenimports = [
+      "worker", "server", "updater", "performance", "advanced_tools", "extended_tools",
+      "acrobat_tools", "scan_editor", "export_names", "office_export",
+  ] + collect_submodules("engines")
+  >>> END
+  <<< SEARCH
+  for path in (
+      "config/site_config.example.json", "desktop/EVA-Desktop.ps1",
+      "README.md", "CHANGELOG.md", "requirements.txt", "docs",
+  ):
+  === REPLACE
+  for path in (
+      "version.json", "config/site_config.example.json", "desktop/EVA-Desktop.ps1",
+      "README.md", "CHANGELOG.md", "requirements.txt", "docs",
+  ):
+  >>> END
+
+  Archivo: `server.py`
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-office-fix-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-github-updater-1"
+  >>> END
+  - En `server.py` añade importación de `updater` (`UpdateError, check_for_updates, launch_external_updater, stage_update, update_status`), campos `app_version` / `portable_mode` en `/health` y `/api/capabilities`, y las rutas `/api/system/update-status`, `/api/system/update-check`, `/api/system/update-stage` y `/api/system/update-apply`.
+  - En `templates/index.html`, `static/extended.css` y `static/app.js` añade `#eva-update-btn`, `#eva-update-dialog` e `initGithubUpdater()`. *(En builds portables, mantener omitido `#eva-admin-btn`).*
+- **Verificación:**
+  - `node --check static/app.js` -> OK.
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build -v` -> `Ran 6 tests in 0.531s -> OK`.
+  - `.\.venv\Scripts\python.exe .\deploy\release_manifest.py --generate-keys` -> OK.
+  - Servicio local `127.0.0.1:8090` reiniciado (`build=2026-11-29-github-updater-1`, `app_version=3.2.0`, `has_update_btn=True`, `has_admin_btn=True`).
+  - Suite portable `EVA PORTABLE SUITE 2` verificada en `127.0.0.1:8095` (`portable_mode=True`, `can_self_apply=True`, `has_update_btn=True`, `has_admin_btn=False`).
+--------------------------------------------------------------------------------
+
+## [CAMBIO-035] 2026-11-29 14:08 - Ajustes responsivos moviles y bloqueo interno de Falcon Center fuera de LAN original
+- **Resumen / Motivo**:
+  - **Diseño responsivo móvil (`static/palette.css`, `static/copilot.css`):**
+    1. Se eliminó el desbordamiento horizontal (`overflow-x: hidden`) y la altura rígida de la barra superior (`topbar`), activando `flex-wrap: wrap` y compactando `.header-actions`, botones e iconos en pantallas `<= 960px` y `<= 720px`.
+    2. Se ajustó la tipografía del hero (`clamp(28px, 8.2vw, 40px)`), se hizo desplazable horizontalmente la barra de filtros (`.filters`), se optimizó `.tool-grid` a 2 columnas compactas en `<= 720px` y 1 columna limpia en `<= 440px`, se adaptaron los diálogos (`calc(100vw - 16px)`) y `.eva-toast`.
+    3. En la sección Copiloto (`.copilot-container`, `.copilot-input-wrapper`, `.copilot-dropzone`, `.copilot-chips`, `.copilot-btn-send`), se ajustaron rellenos, envoltorio flexible del campo de entrada y botón a ancho completo en `<= 480px`.
+  - **Bloqueo interno de botón "Ir a Falcon Center" fuera de su LAN original (`server.py`, `static/fc-transition.js`, `static/fc-transition.css`):**
+    1. En `server.py`, se añadió `detect_falcon_center_lan(request_host)` (con caché de 15 s) y el endpoint `GET /api/system/falcon-center` + campo `falcon_center` en `/api/capabilities`. Verifica que el servidor o cliente pertenezca a la subred `172.23.174.*` y que `172.23.174.11:8000` responda por TCP (timeout `0.35s`). Se actualizó `CLIENT_BUILD` a `"2026-11-29-mobile-fc-guard-1"`.
+    2. En `static/fc-transition.js`, se añadió `verificarRedFalconCenter()`, `esRedOriginalCliente()` y `aplicarEstadoBotones()`: preserva intacto el elemento `<a id="fcCenterLink">` en HTML (cumpliendo `GEMINI.md` / `[CAMBIO-021]`), pero si no se detecta la red LAN original (`172.23.174.x`), aplica `.fc-center-blocked`, `aria-disabled="true"`, remueve `href` y bloquea el clic mostrando aviso informativo en `#eva-toast`.
+  - Se añadieron pruebas en `tests/test_updater.py` y se sincronizaron los archivos actualizados en `EVA PORTABLE SUITE 2/EVA-PDF/`.
+- **Archivos modificados**:
+  - `static/palette.css` (modificado)
+  - `static/copilot.css` (modificado)
+  - `static/fc-transition.css` (modificado)
+  - `static/fc-transition.js` (modificado)
+  - `server.py` (modificado)
+  - `tests/test_updater.py` (modificado)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/` (archivos estáticos/plantillas actualizados conservando remoción de `eva-admin-btn`)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `server.py`
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-github-updater-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-mobile-fc-guard-1"
+  >>> END
+  - Añade `detect_falcon_center_lan(request_host)` en `server.py`, campo `falcon_center` en `/api/capabilities` y ruta `GET /api/system/falcon-center`.
+  - En `static/fc-transition.js`, sustituye el enlace directo de `urlFalconCenter()` por `verificarRedFalconCenter()` + `aplicarEstadoBotones()` con validación cliente/servidor y clase `.fc-center-blocked` en `static/fc-transition.css`.
+  - En `static/palette.css` (`@media (max-width: 960px)`, `720px`, `440px`) y `static/copilot.css` (`@media (max-width: 720px)`, `480px`), aplica los ajustes móviles globales descritos arriba.
+- **Verificación:**
+  - `node --check static/app.js` y `node --check static/fc-transition.js` -> OK.
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build -v` -> `Ran 6 tests in 1.157s -> OK`.
+  - Servicio principal `127.0.0.1:8090`: `client_build='2026-11-29-mobile-fc-guard-1'`, `GET /api/system/falcon-center` -> `available=False` fuera de `172.23.174.x`.
+  - Suite portable `192.168.20.206:8095`: `has_admin_btn=False`, `has_update_btn=True`.
+--------------------------------------------------------------------------------
+
+## [CAMBIO-036] 2026-11-29 14:21 - Tarjetas interactivas con revelado generativo inline y renombrado a Editor AIO (todo en uno)
+- **Resumen / Motivo**:
+  - Se simplificó la interfaz principal (`#herramientas`) para que al cargar muestre únicamente 4 tarjetas interactivas limpias (`Edición básica`, `Edición avanzada`, `Edición profesional` y `Editor AIO (todo en uno)`) dentro de `#tier-hub`, manteniendo `#generative-panel` y `#tool-grid` ocultos por defecto (`activeCategory === "all"` y `#search` vacío).
+  - Al hacer clic en cualquiera de las 4 tarjetas (o en su pestaña `.filter` equivalente), el contenedor `#generative-panel` se despliega de forma generativa e inline en la misma página —sin ventanas emergentes ni modales— con animación escalonada por tarjeta (`is-magic-enter`, `@keyframes evaPanelReveal` y `@keyframes evaMagicAppear`), y se puede contraer haciendo clic de nuevo en la tarjeta activa o usando el botón `✕ Contraer` (`#generative-close`).
+  - Se renombró la pestaña `#multi-edit-tab` y todas las etiquetas asociadas de `"Edición múltiple"` a `"Editor AIO (todo en uno)"`, agregando además acceso directo a `#generative-aio-launch` (`✎ Abrir sesión encadenada →`) e inicio automático de sesión encadenada al seleccionar cualquier herramienta compatible dentro de la tarjeta AIO.
+  - Se actualizó `CLIENT_BUILD` a `"2026-11-29-magic-cards-ui-1"`, las aserciones en `tests/test_platform.py`, y se sincronizaron `templates/index.html`, `static/app.js` y `static/palette.css` hacia `EVA PORTABLE SUITE 2/EVA-PDF/` conservando el retiro del botón `eva-admin-btn`.
+- **Archivos modificados**:
+  - `templates/index.html` (modificado)
+  - `static/app.js` (modificado)
+  - `static/palette.css` (modificado)
+  - `server.py` (modificado)
+  - `tests/test_platform.py` (modificado)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/templates/index.html` (sincronizado sin `eva-admin-btn`)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/static/app.js` (sincronizado)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/static/palette.css` (sincronizado)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `templates/index.html` (Lineas 159-181)
+  <<< SEARCH
+        <div class="toolbar"><div class="filters" role="group" aria-label="Filtrar herramientas">
+          <button class="filter active" data-category="all" aria-pressed="true">Todas</button>
+          <button class="filter" data-category="basic" aria-pressed="false">Edición básica</button>
+          <button class="filter" data-category="advanced" aria-pressed="false">Edición avanzada</button>
+          <button class="filter" data-category="professional" aria-pressed="false">Edición profesional</button>
+          <button class="filter multi-edit-tab" id="multi-edit-tab" type="button" aria-pressed="false">Edición múltiple</button>
+        </div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
+        <div id="tool-grid" class="tool-grid"></div>
+  === REPLACE
+        <div class="toolbar"><div class="filters" role="group" aria-label="Filtrar herramientas">
+          <button class="filter active" data-category="all" aria-pressed="true">Vista principal</button>
+          <button class="filter" data-category="basic" aria-pressed="false">Edición básica</button>
+          <button class="filter" data-category="advanced" aria-pressed="false">Edición avanzada</button>
+          <button class="filter" data-category="professional" aria-pressed="false">Edición profesional</button>
+          <button class="filter multi-edit-tab" id="multi-edit-tab" data-category="aio" type="button" aria-pressed="false">Editor AIO (todo en uno)</button>
+        </div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
+        <div id="tier-hub" class="tier-hub" role="region" aria-label="Categorías principales de herramientas"></div>
+        <div id="generative-panel" class="generative-panel" hidden>
+          <div class="generative-panel-head">
+            <div>
+              <span id="generative-eyebrow" class="eyebrow">CATEGORÍA SELECCIONADA</span>
+              <h3 id="generative-title" class="generative-title"></h3>
+              <p id="generative-sub" class="generative-sub"></p>
+            </div>
+            <div class="generative-head-actions">
+              <button type="button" id="generative-aio-launch" class="primary" hidden>✎ Abrir sesión encadenada →</button>
+              <button type="button" id="generative-close" class="secondary" aria-label="Ocultar herramientas desplegadas">✕ Contraer</button>
+            </div>
+          </div>
+          <div id="tool-grid" class="tool-grid"></div>
+        </div>
+  >>> END
+
+  Archivo: `server.py` (Linea 44)
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-mobile-fc-guard-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-magic-cards-ui-1"
+  >>> END
+
+  - En `static/app.js`: define `TIER_CARDS` (`basic`, `advanced`, `professional`, `aio`), renombra `Edición múltiple` -> `Editor AIO (todo en uno)` en `LEVEL_LABELS`, `MULTI_EDIT_START`, `startMultiEdit()`, `getEvaToolsCatalog()` y `getAllManagedFeatures()`, implementa `toolsForTier()`, `syncFilterTabs()`, `selectMainTier()`, `renderTierHub()`, `renderTools({ animate })` con `--i` y `.is-magic-enter` + revelado inline de `#generative-panel`, y conecta `#generative-close`, `#generative-aio-launch`, `.filter` y `#search`.
+  - En `static/palette.css`: agrega `.tier-hub`, `.tier-card`, `.tier-card::before`, `.tier-card.is-expanded`, `.generative-panel`, `.tool-card.is-magic-enter`, `@keyframes evaPanelReveal`, `@keyframes evaMagicAppear`, breakpoints móviles (`960px`, `720px`, `480px`) y soporte `prefers-reduced-motion`.
+  - En `tests/test_platform.py` (`test_health_and_page`): actualiza verificación de `"Editor AIO (todo en uno)"`, `id="tier-hub"` e `id="generative-panel"`.
+- **Verificación:**
+  - `node --check static/app.js` -> `node_check=OK` (código `0`).
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build tests.test_scan_office_bridge.ScanOfficeBridgeTests.test_scan_to_office_registered_in_capabilities_and_js -v` -> `Ran 7 tests in 1.055s -> OK`.
+  - HTTP en vivo `http://127.0.0.1:8090`: `client_build=2026-11-29-magic-cards-ui-1`, `tier-hub=True`, `generative-panel=True`, `Editor AIO (todo en uno)=True`, `eva-admin-btn=True`.
+  - HTTP en vivo `http://192.168.20.206:8095` (suite portable): `tier-hub=True`, `generative-panel=True`, `Editor AIO (todo en uno)=True`, `eva-admin-btn=False`.
+--------------------------------------------------------------------------------
+
+## [CAMBIO-037] 2026-11-29 14:24 - Eliminacion de la barra de pestanas en herramientas dejando solo las tarjetas interactivas
+- **Resumen / Motivo**:
+  - Se eliminó por completo la barra superior de pestañas (`.filters` y `#multi-edit-tab`) dentro de `#herramientas` en `templates/index.html`, conservando únicamente `.toolbar--search-only` con el campo de búsqueda `#search`, las **4 tarjetas interactivas** (`#tier-hub`) y el panel generativo inline (`#generative-panel`).
+  - En `static/app.js`, se retiró `syncFilterTabs()`, las referencias DOM a `#multi-edit-tab` y los listeners de `.filter`, y se actualizó `closeWorkspace()` para restablecer `activeCategory = "all"` y llamar a `renderTools()` al cerrar una sesión AIO sin depender de `#multi-edit-tab`.
+  - En `static/palette.css`, se agregó `.toolbar--search-only` (`justify-content: flex-end`) para alinear el buscador sobre `#tier-hub`.
+  - Se actualizó `CLIENT_BUILD` a `"2026-11-29-magic-cards-ui-2"` en `server.py`, las aserciones en `tests/test_platform.py`, y se sincronizaron los archivos actualizados en `EVA PORTABLE SUITE 2/EVA-PDF/` conservando el retiro de `eva-admin-btn`.
+- **Archivos modificados**:
+  - `templates/index.html` (modificado)
+  - `static/app.js` (modificado)
+  - `static/palette.css` (modificado)
+  - `server.py` (modificado)
+  - `tests/test_platform.py` (modificado)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/templates/index.html` (sincronizado sin `eva-admin-btn`)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/static/app.js` (sincronizado)
+  - `EVA PORTABLE SUITE 2/EVA-PDF/static/palette.css` (sincronizado)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `templates/index.html` (Linea 159)
+  <<< SEARCH
+        <div class="toolbar"><div class="filters" role="group" aria-label="Filtrar herramientas">
+          <button class="filter active" data-category="all" aria-pressed="true">Vista principal</button>
+          <button class="filter" data-category="basic" aria-pressed="false">Edición básica</button>
+          <button class="filter" data-category="advanced" aria-pressed="false">Edición avanzada</button>
+          <button class="filter" data-category="professional" aria-pressed="false">Edición profesional</button>
+          <button class="filter multi-edit-tab" id="multi-edit-tab" data-category="aio" type="button" aria-pressed="false">Editor AIO (todo en uno)</button>
+        </div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
+  === REPLACE
+        <div class="toolbar toolbar--search-only"><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
+  >>> END
+
+  Archivo: `static/app.js` (Lineas 724-729)
+  <<< SEARCH
+    const wasMultiEdit=$("workspace").classList.contains("multi-edit-workspace");
+    $("workspace").close(); $("workspace").classList.remove("multi-edit-workspace");
+    const multiEditTab=$("multi-edit-tab");
+    if(wasMultiEdit && multiEditTab) {
+      multiEditTab.classList.remove("active");
+      multiEditTab.setAttribute("aria-pressed","false");
+      const allTab=document.querySelector('.filter[data-category="all"]');
+      if(allTab) {
+        allTab.classList.add("active");
+        allTab.setAttribute("aria-pressed","true");
+        activeCategory="all";
+        renderTools();
+      }
+    }
+  === REPLACE
+    const wasMultiEdit=$("workspace").classList.contains("multi-edit-workspace");
+    $("workspace").close(); $("workspace").classList.remove("multi-edit-workspace");
+    if(wasMultiEdit) {
+      activeCategory="all";
+      renderTools();
+    }
+  >>> END
+
+  Archivo: `server.py` (Linea 44)
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-magic-cards-ui-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-magic-cards-ui-2"
+  >>> END
+
+  - Además en `static/app.js` se retiran `syncFilterTabs()`, el bloque `#multi-edit-tab` dentro de `applyModuleLocks()` y los listeners de `.filter`; en `static/palette.css` se añade `.toolbar--search-only` y en `tests/test_platform.py` se afirma ausencia de `class="filters"` / `id="multi-edit-tab"` y presencia de las 4 tarjetas en `static/app.js`.
+- **Verificación:**
+  - `node --check static/app.js` -> `node_check=OK`.
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build tests.test_scan_office_bridge.ScanOfficeBridgeTests.test_scan_to_office_registered_in_capabilities_and_js -v` -> `Ran 7 tests in 2.238s -> OK`.
+  - HTTP en vivo `http://127.0.0.1:8090`: `health: 2026-11-29-magic-cards-ui-2`, `has_filters: False`, `has_multi_tab: False`, `has_tier_hub: True`, `has_gen_panel: True`, `has_search: True`, `admin_btn: True`.
+  - HTTP en vivo `http://192.168.20.206:8095` (suite portable): `has_filters: False`, `has_multi_tab: False`, `has_tier_hub: True`, `has_gen_panel: True`, `has_search: True`, `admin_btn: False`.
+--------------------------------------------------------------------------------
+
+## [CAMBIO-038] 2026-11-29 15:15 - Separacion de EVA PORTABLE SUITE 2 fuera de GitHub y soporte de distribucion/actualizaciones por nube externa
+- **Resumen / Motivo**:
+  - **Separación de la suite portable y limpieza de Git (`.gitignore`):**
+    1. Se copió y recompiló con PyInstaller la suite autónoma hacia la carpeta hermana externa `..\EVA PORTABLE SUITE 2` (`c:\Users\Drhapso\Documents\PROYECTOS IA INDEPENDIENTES\EVA PORTABLE SUITE 2`), manteniendo intacto `libreoffice-mini`, sin botón `eva-admin-btn` en `templates/index.html` y con `README-PORTABLE.txt` actualizado para distribución inicial y actualizaciones por nube externa.
+    2. Se añadieron `EVA PORTABLE SUITE*/`, `dist-release/` y `release-artifacts/` a `.gitignore`.
+    3. Se revirtió el commit local no subido `3a24ae5` con `git reset --mixed origin/main` + `git reflog expire --expire=now --all` + `git gc --prune=now` para eliminar `5,033` archivos / `651.99 MiB` de binarios huérfanos sin perder los cambios del árbol de trabajo, dejando el repositorio en `6.85 MiB` totales (`0` objetos sueltos). *(Nota: dentro de `FOLIO-PDF-ENTERPRISE\EVA PORTABLE SUITE 2` quedaron 45 archivos bloqueados en uso por el proceso previo `EVA-PDF.exe` PID `18752`, ignorados por `.gitignore` hasta cerrarse ese proceso).*
+  - **Soporte de distribución inicial y actualizaciones seguras desde nube externa (`updater.py`, `version.json`, `deploy/release_manifest.py`, `server.py`, `templates/index.html`, `static/app.js`, `static/extended.css`):**
+    1. `version.json`: agrega `"update_source": "external_cloud"`, `"manifest_url": ""` y `"allowed_hosts": []`.
+    2. `updater.py`: soporta consulta directa de `manifest.json` alojado en nube externa HTTPS (`manifest_url`) con respaldo opcional a GitHub Releases; normalización automática de enlaces compartidos de Google Drive (`/file/d/...` -> `uc?export=download&confirm=t&id=...`) y Dropbox (`dl=0` -> `dl=1`); protección SSRF `_is_private_or_local_ip_host` contra IPs privadas/loopback/metadata (`127.0.0.1`, `169.254.169.254`, etc.); detección de respuestas HTML inesperadas; persistencia de `manifest_url` en `version.json` + `config/site_config.json` (`save_update_config`); y preservación de `manifest_url`/`update_source`/`allowed_hosts`/`public_key_b64` tanto en `apply_staged_archive_to_dir` como en el script `apply_update.ps1`.
+    3. `deploy/release_manifest.py`: incorpora `--suite-dir` (para empaquetar `eva-portable-suite-v<ver>-win64.zip` de distribución inicial completo), `--package-url` (para apuntar `assets.core.url` del `manifest.json` hacia la nube externa) y `--mirror-urls`.
+    4. `server.py`, `templates/index.html`, `static/app.js`, `static/extended.css`: añade endpoint `POST /api/system/update-config` (restringido a `127.0.0.1` o sesión admin) y campo `#eva-update-manifest-url` + `#eva-update-save-url` en `#eva-update-dialog`, elevando `CLIENT_BUILD` a `"2026-11-29-external-cloud-ui-1"`.
+    5. `.github/workflows/release-portable.yml`: limitado a disparo manual `workflow_dispatch` con input `package_url` y subida como artifact temporal en lugar de publicar automáticamente binarios pesados en cada tag.
+- **Archivos modificados / creados**:
+  - `.gitignore` (modificado)
+  - `version.json` (modificado)
+  - `updater.py` (modificado)
+  - `deploy/release_manifest.py` (modificado)
+  - `.github/workflows/release-portable.yml` (modificado)
+  - `server.py` (modificado)
+  - `templates/index.html` (modificado)
+  - `static/app.js` (modificado)
+  - `static/extended.css` (modificado)
+  - `tests/test_updater.py` (modificado)
+  - `..\EVA PORTABLE SUITE 2\README-PORTABLE.txt` (actualizado fuera del repo)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `.gitignore` (Lineas 14-21)
+  <<< SEARCH
+  build/
+  dist/
+  wheelhouse/
+  === REPLACE
+  build/
+  dist/
+  dist-release/
+  release-artifacts/
+  EVA PORTABLE SUITE*/
+  wheelhouse/
+  >>> END
+
+  Archivo: `version.json`
+  <<< SEARCH
+  {
+    "app_version": "3.2.0",
+    "channel": "stable",
+    "github_repo": "Drhapso/FOLIO-PDF-ENTERPRISE",
+    "manifest_asset": "manifest.json",
+    "public_key_b64": ""
+  }
+  === REPLACE
+  {
+    "app_version": "3.2.0",
+    "channel": "stable",
+    "update_source": "external_cloud",
+    "manifest_url": "",
+    "allowed_hosts": [],
+    "github_repo": "Drhapso/FOLIO-PDF-ENTERPRISE",
+    "manifest_asset": "manifest.json",
+    "public_key_b64": ""
+  }
+  >>> END
+
+  Archivo: `server.py` (Linea 44)
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-magic-cards-ui-2"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-external-cloud-ui-1"
+  >>> END
+  - En `server.py`, importa `save_update_config` de `updater` y registra `POST /api/system/update-config` (solo `127.0.0.1`/`::1`/`localhost` o `session.get("eva_is_admin")`).
+  - En `updater.py`, añade `validate_update_url`, `normalize_cloud_download_url`, `save_update_config`, `_fetch_manifest` híbrido (`external_cloud` / `github`), protección SSRF `_is_private_or_local_ip_host`, bloqueo de HTML en lugar de ZIP y preservación de `version.json` al aplicar updates.
+  - En `deploy/release_manifest.py`, añade `--package-url`, `--suite-dir` y `--mirror-urls`.
+  - En `templates/index.html`, `static/app.js` y `static/extended.css`, actualiza `#eva-update-dialog` con `#eva-update-manifest-url` y `#eva-update-save-url`.
+- **Verificación:**
+  - `node --check static/app.js` -> `node_check=OK`.
+  - `.\.venv\Scripts\python.exe .\deploy\release_manifest.py --help` -> `release_manifest_help=OK`.
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build tests.test_scan_office_bridge.ScanOfficeBridgeTests.test_scan_to_office_registered_in_capabilities_and_js -v` -> `Ran 7 tests in 3.467s -> OK`.
+  - Git cleanup: `git count-objects -vH` -> antes `5151 objects / 651.99 MiB`; después `0 loose / size-pack 6.85 MiB` (`ahead of origin = 0`).
+  - Servicio principal `http://127.0.0.1:8090`: `client_build=2026-11-29-external-cloud-ui-1`, `manifest_input=True`, `admin_btn=True`.
+  - Suite portable separada `..\EVA PORTABLE SUITE 2` probada en vivo en `http://127.0.0.1:8096`: `build=2026-11-29-external-cloud-ui-1`, `portable_mode=True`, `can_self_apply=True`, `libreoffice=True`, `tier_hub=True`, `has_filters=False`, `manifest_input=True`, `admin_btn=False`.
+--------------------------------------------------------------------------------
+
+## [CAMBIO-039] 2026-11-29 15:36 - Acceso Administrador local en este equipo y configuracion global del enlace portable
+- **Resumen / Motivo**:
+  - En equipos sin base FALCON externa ni variable `EVA_ADMIN_PASSWORD`, `authenticate_admin` no encontraba cuentas válidas. Se añadió soporte nativo de cuentas de administrador locales cifradas con `PBKDF2-SHA256` dentro de la tabla `settings` de `instance/platform.sqlite3` (clave `local_admin_accounts`), preservando la invariante de privacidad de una única tabla y sin guardar contraseñas en archivos rastreados por Git.
+  - Se añadió la sección **Actualización Portable Global** y **Contraseña Admin** dentro de la consola administrativa (`#eva-admin-dialog`) para poder configurar a nivel global:
+    1. La URL HTTPS global de `manifest.json` y el enlace directo de descarga (`eva-core-win64.zip` en nube externa), además de dominios HTTPS permitidos.
+    2. La sincronización automática hacia `..\EVA PORTABLE SUITE 2\EVA-PDF\version.json` cuando la suite portable hermana existe en el equipo.
+    3. Generación y descarga inmediata de `manifest.json` cuando se indica enlace ZIP + versión objetivo + notas.
+    4. Cambio de contraseña local desde la interfaz (`POST /api/admin/password`).
+  - Se aprovisionó la cuenta local `admin` en `instance/platform.sqlite3` de este equipo (`DESKTOP-FGH0NV5`).
+- **Archivos modificados**:
+  - `feature_flags.py` (modificado)
+  - `updater.py` (modificado)
+  - `server.py` (modificado)
+  - `templates/index.html` (modificado)
+  - `static/palette.css` (modificado)
+  - `static/app.js` (modificado)
+  - `tests/test_admin_feature_flags.py` (modificado)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `server.py` (Linea 44)
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-external-cloud-ui-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-admin-global-update-1"
+  >>> END
+
+  - En `feature_flags.py`: añade `hash_pbkdf2_password`, `upsert_local_admin`, lectura de `local_admin_accounts` en `authenticate_admin()` y entrada CLI (`python -m feature_flags --username admin`).
+  - En `updater.py`: añade `portable_package_url`, `sibling_portable_app_dir()`, `get_global_portable_config()`, `save_global_portable_config()` y preservación de `portable_package_url` en `_merge_preserved_version_fields()`.
+  - En `server.py`: registra `GET/POST /api/admin/portable-update` y `POST /api/admin/password` protegidos con `session.get("eva_is_admin")`.
+  - En `templates/index.html`, `static/palette.css` y `static/app.js`: incorpora las pestañas de `#eva-admin-dialog` (`#eva-admin-tab-features`, `#eva-admin-tab-portable`, `#eva-admin-tab-security`) y sus manejadores (`switchAdminSection`, `loadGlobalPortableConfig`).
+- **Verificación:**
+  - `node --check static/app.js` -> `node_check=OK`.
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_admin_feature_flags tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build -v` -> `Ran 9 tests in 4.957s -> OK`.
+  - HTTP en vivo contra `http://127.0.0.1:8090` (`build=2026-11-29-admin-global-update-1`): `POST /api/admin/login` con usuario local `admin` -> `LIVE_LOGIN_OK: True`; `GET /api/admin/portable-update` -> `LIVE_PORTABLE_CONFIG_OK: True`, `PORTABLE_DIR_EXISTS: True`.
+--------------------------------------------------------------------------------

@@ -1,7 +1,37 @@
 "use strict";
 const BUILD = document.querySelector('meta[name="client-build"]').content;
 const $ = (id) => document.getElementById(id);
-const LEVEL_LABELS = {basic:"Edición básica",advanced:"Edición avanzada",professional:"Edición profesional"};
+const LEVEL_LABELS = {basic:"Edición básica",advanced:"Edición avanzada",professional:"Edición profesional",aio:"Editor AIO (todo en uno)"};
+const TIER_CARDS = [
+  {
+    id: "basic",
+    eyebrow: "ESENCIAL · USO DIARIO",
+    title: "Edición básica",
+    icon: "◈",
+    desc: "Unir, dividir, rotar, extraer o eliminar páginas, comprimir y convertir imágenes al instante.",
+  },
+  {
+    id: "advanced",
+    eyebrow: "PRODUCTIVIDAD · OFFICE Y OCR",
+    title: "Edición avanzada",
+    icon: "⚡",
+    desc: "Convertir Word/Excel/PPT ⇄ PDF, digitalizar escaneos con OCR, editar texto, formularios y comparar.",
+  },
+  {
+    id: "professional",
+    eyebrow: "SEGURIDAD · IA · FORENSE",
+    title: "Edición profesional",
+    icon: "✦",
+    desc: "Firma criptográfica, censura irreversible, traducción neuronal offline, auditoría forense y PII.",
+  },
+  {
+    id: "aio",
+    eyebrow: "FLUJO ENCADENADO · TODO EN UNO",
+    title: "Editor AIO (todo en uno)",
+    icon: "✎",
+    desc: "Reúne herramientas compatibles para editar un mismo PDF paso a paso en una sola sesión continua.",
+  },
+];
 const tools = [
   {id:"merge",name:"Unir PDF",icon:"⊕",category:"organize",level:"basic",desc:"Varios documentos, un solo PDF. En el orden que tú elijas.",detail:"Combina dos o más PDF en el orden exacto que definas en la lista antes de descargar un único PDF unificado.",io:"Entrada: varios .pdf · Salida: PDF unido",multiple:true},
   {id:"split",name:"Dividir PDF",icon:"⊟",category:"organize",level:"basic",desc:"Separa páginas o crea grupos para descargar en un ZIP.",detail:"Divide un PDF por cada página individual o según rangos personalizados (ej. 1-3;4-6) dentro de un paquete ZIP.",io:"Entrada: .pdf · Salida: archivo .zip"},
@@ -25,7 +55,7 @@ const tools = [
   {id:"annotate",name:"Anotar PDF",icon:"✎",category:"edit",level:"advanced",desc:"Resalta zonas, dibuja rectángulos y agrega notas en el editor Acrobat.",detail:"Inicia el lienzo Acrobat enfocado en herramientas de resaltado, recuadros de énfasis y notas adhesivas.",io:"Entrada: .pdf · Salida: PDF anotado",standaloneTab:true},
   {id:"redact",name:"Censurar PDF",icon:"■",category:"edit",level:"advanced",desc:"Elimina contenido de zonas seleccionadas con censura real en el editor Acrobat.",detail:"Destruye texto, imágenes y metadatos dentro de las regiones marcadas de forma irreversible sobre el archivo final.",io:"Entrada: .pdf · Salida: PDF censurado",standaloneTab:true,warning:"Revisa todas las páginas, anotaciones y datos sensibles antes de compartir. No es un saneamiento forense automático."},
   {id:"ocr",name:"Reconocer texto · OCR",icon:"A",category:"optimize",level:"advanced",desc:"Convierte escaneos en PDF con texto que puedes buscar.",detail:"Aplica reconocimiento óptico Tesseract local (español/inglés) con enderezado opcional de hasta 5° y limpieza de papel.",io:"Entrada: PDF escaneado · Salida: PDF buscable",requires:"ocr"},
-  {id:"office_to_pdf",name:"Office a PDF",icon:"W",category:"convert",level:"advanced",desc:"Convierte Word, Excel, PowerPoint y OpenDocument.",detail:"Transforma documentos Office y OpenDocument mediante LibreOffice local, con opción para vectorizar capturas incrustadas.",io:"Entrada: .docx/.xlsx/.pptx/.odt · Salida: PDF",requires:"office",accept:".docx,.xlsx,.pptx,.odt,.ods,.odp"},
+  {id:"office_to_pdf",name:"Office a PDF",icon:"W",category:"convert",level:"advanced",desc:"Convierte Word, Excel, PowerPoint, RTF y OpenDocument.",detail:"Transforma documentos Office y OpenDocument localmente (LibreOffice headless o Microsoft Office COM local sin macros), con opción para vectorizar capturas incrustadas.",io:"Entrada: .docx/.xlsx/.pptx/.doc/.xls/.ppt/.rtf/.odt · Salida: PDF",requires:"office",accept:".docx,.xlsx,.pptx,.doc,.xls,.ppt,.rtf,.odt,.ods,.odp"},
   {id:"pdf_to_docx",name:"PDF a Word",icon:"W",category:"convert",level:"advanced",desc:"Recupera texto con estilos, tablas e imágenes.",detail:"Exporta texto editable, tablas y formato a .docx; si contiene escaneos, activa OCR + reconstrucción vectorial automática.",io:"Entrada: .pdf · Salida: documento .docx",warning:"Coloca texto y tablas editables en su posición original sobre un fondo con logos, firmas y bordes; mantiene la paginación. Disposición fija: los textos nuevos largos no reacomodan la página; revisa fuentes. Las páginas escaneadas o giradas se conservan como imagen; usa OCR para recuperar texto."},
   {id:"pdf_to_xlsx",name:"PDF a Excel",icon:"X",category:"convert",level:"advanced",desc:"Tablas con formato, texto y referencia visual del original.",detail:"Extrae tablas hacia hojas de cálculo Excel conservando celdas combinadas y una hoja visual de referencia por página.",io:"Entrada: .pdf · Salida: libro .xlsx",warning:"Conserva tablas detectadas, celdas combinadas, estilos y texto fuera de tablas. Cada hoja Original contiene la página como imagen. No infiere fórmulas ni datos de escaneos; revisa la estructura detectada."},
   {id:"pdf_to_pptx",name:"PDF a PowerPoint",icon:"P",category:"convert",level:"advanced",desc:"Diapositivas con texto y tablas editables.",detail:"Genera diapositivas .pptx editables por cada página del PDF, incluyendo reconstrucción OCR/vectorial de diagramas en escaneos.",io:"Entrada: .pdf · Salida: presentación .pptx",warning:"Reconstruye texto horizontal y tablas sobre un fondo limpio; activa el modo escaneo OCR + vectores para páginas escaneadas o diagramas."},
@@ -73,7 +103,7 @@ const SESSION_TOOL_IDS=new Set([
   "number_pages","crop","resize","nup","annotate","redact","remove_metadata","grayscale","rasterize",
   "flatten","repair","web_optimize","remove_blank","fill_form",
 ]);
-const MULTI_EDIT_START={id:"multi_edit",name:"Edición múltiple",icon:"✎",category:"edit",level:"advanced",
+const MULTI_EDIT_START={id:"multi_edit",name:"Editor AIO (todo en uno)",icon:"✎",category:"edit",level:"advanced",
   desc:"Carga un PDF y elige en la barra lateral las acciones compatibles para modificarlo en esta sesión.",
   accept:".pdf"};
 tools.forEach(tool=>{
@@ -127,17 +157,7 @@ function notifyLockedTool(toolName, lockInfo) {
 }
 
 function applyModuleLocks() {
-  // 1. Pestaña Edición múltiple
-  const multiTab = $("multi-edit-tab");
-  const multiLock = getToolLockInfo("multi_edit");
-  if (multiTab) {
-    multiTab.classList.toggle("is-locked", Boolean(multiLock));
-    multiTab.setAttribute("aria-disabled", multiLock ? "true" : "false");
-    multiTab.title = multiLock ? `${multiLock.label}${multiLock.note ? ": " + multiLock.note : ""}` : "";
-    multiTab.textContent = multiLock ? "🔒 Edición múltiple" : "Edición múltiple";
-  }
-
-  // 2. Copiloto IA Local
+  // 1. Copiloto IA Local
   const copilotLock = getToolLockInfo("eva_copilot");
   const copilotBox = $("eva-copilot-box");
   const copilotLockedEl = $("eva-copilot-locked");
@@ -269,15 +289,107 @@ function scheduleToolTooltip(tool, card, delay = 220) {
 window.addEventListener("scroll", hideToolTooltip, {passive:true});
 window.addEventListener("resize", hideToolTooltip);
 document.addEventListener("keydown", e => { if (e.key === "Escape") hideToolTooltip(); });
-function renderTools() {
+function toolsForTier(tierId) {
+  if (tierId === "aio") return tools.filter(t => SESSION_TOOL_IDS.has(t.id));
+  if (tierId === "all") return tools;
+  return tools.filter(t => t.level === tierId);
+}
+function selectMainTier(tierId, { toggle = true } = {}) {
+  if (toggle && activeCategory === tierId) {
+    activeCategory = "all";
+  } else {
+    activeCategory = tierId;
+  }
+  renderTools({ animate: true });
+}
+function renderTierHub() {
+  const hub = $("tier-hub");
+  if (!hub) return;
+  hub.replaceChildren();
+  for (const tier of TIER_CARDS) {
+    const tierTools = toolsForTier(tier.id);
+    const isAio = tier.id === "aio";
+    const multiLock = isAio ? getToolLockInfo("multi_edit") : null;
+    const isOpen = activeCategory === tier.id;
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "tier-card" + (isOpen ? " is-expanded" : "") + (multiLock ? ` is-locked is-locked--${multiLock.state}` : "");
+    card.dataset.tier = tier.id;
+    card.setAttribute("aria-expanded", String(isOpen));
+    const head = document.createElement("div");
+    head.className = "tier-card-head";
+    const ico = document.createElement("span");
+    ico.className = "tier-card-icon";
+    ico.textContent = tier.icon;
+    ico.setAttribute("aria-hidden", "true");
+    const badge = document.createElement("span");
+    badge.className = "tier-card-count";
+    badge.textContent = multiLock ? `🔒 ${multiLock.label}` : `${tierTools.length} funciones`;
+    head.append(ico, badge);
+
+    const ey = document.createElement("span");
+    ey.className = "tier-card-eyebrow";
+    ey.textContent = tier.eyebrow;
+
+    const title = document.createElement("h3");
+    title.textContent = tier.title;
+
+    const desc = document.createElement("p");
+    desc.textContent = tier.desc;
+
+    const foot = document.createElement("span");
+    foot.className = "tier-card-cta";
+    foot.textContent = isOpen ? "Ocultar opciones ▲" : "Desplegar funciones ✨";
+
+    card.append(head, ey, title, desc, foot);
+    card.addEventListener("click", () => {
+      selectMainTier(tier.id, { toggle: true });
+    });
+    hub.append(card);
+  }
+}
+function renderTools({ animate = false } = {}) {
   hideToolTooltip();
+  renderTierHub();
   const query = normalized($("search").value);
-  $("tool-grid").replaceChildren();
-  const visible = tools.filter(t => (activeCategory === "all" || t.level === activeCategory) && normalized(t.name+" "+t.desc+" "+(t.detail||"")+" "+(t.keywords||"")+" "+(LEVEL_LABELS[t.level]||"")).includes(query));
-  for (const tool of visible) {
+  const panel = $("generative-panel");
+  const grid = $("tool-grid");
+  grid.replaceChildren();
+
+  const shouldReveal = activeCategory !== "all" || query.length > 0;
+  if (!shouldReveal) {
+    if (panel) panel.hidden = true;
+    $("empty").hidden = true;
+    applyModuleLocks();
+    return;
+  }
+
+  const baseList = toolsForTier(activeCategory);
+  const visible = baseList.filter(t => normalized(t.name+" "+t.desc+" "+(t.detail||"")+" "+(t.keywords||"")+" "+(LEVEL_LABELS[t.level]||"")).includes(query));
+
+  if (panel) {
+    const tierInfo = TIER_CARDS.find(c => c.id === activeCategory);
+    const titleEl = $("generative-title");
+    const subEl = $("generative-sub");
+    const eyEl = $("generative-eyebrow");
+    const aioBtn = $("generative-aio-launch");
+    if (eyEl) eyEl.textContent = tierInfo ? tierInfo.eyebrow : "RESULTADOS DE BÚSQUEDA";
+    if (titleEl) titleEl.textContent = tierInfo ? `${tierInfo.title} (${visible.length})` : `Coincidencias encontradas (${visible.length})`;
+    if (subEl) subEl.textContent = tierInfo ? tierInfo.desc : "Haz clic en una herramienta para comenzar localmente.";
+    if (aioBtn) aioBtn.hidden = activeCategory !== "aio";
+    panel.hidden = false;
+    if (animate) {
+      panel.classList.remove("is-generating");
+      void panel.offsetWidth;
+      panel.classList.add("is-generating");
+    }
+  }
+
+  visible.forEach((tool, idx) => {
     const lockInfo = getToolLockInfo(tool.id);
     const card = document.createElement("button");
-    card.className = "tool-card" + (lockInfo ? ` is-locked is-locked--${lockInfo.state}` : "");
+    card.className = "tool-card is-magic-enter" + (lockInfo ? ` is-locked is-locked--${lockInfo.state}` : "");
+    card.style.setProperty("--i", String(idx));
     card.dataset.category = tool.category;
     card.dataset.level = tool.level || "basic";
     card.dataset.toolId = tool.id;
@@ -332,35 +444,32 @@ function renderTools() {
         window.location.href = tool.workspaceUrl;
         return;
       }
+      if (activeCategory === "aio") {
+        sessionActive = true;
+        sessionBaseName = "";
+        $("workspace").classList.add("multi-edit-workspace");
+      }
       openTool(tool);
     });
-    $("tool-grid").append(card);
-  }
+    grid.append(card);
+  });
   $("empty").hidden = visible.length > 0;
   applyModuleLocks();
 }
-document.querySelectorAll(".filter").forEach(button => button.addEventListener("click", () => {
-  if(button.id==="multi-edit-tab") {
-    document.querySelectorAll(".filter").forEach(item => {
-      item.classList.toggle("active",item===button);
-      item.setAttribute("aria-pressed",String(item===button));
-    });
-    startMultiEdit();
-    return;
-  }
-  activeCategory=button.dataset.category;
-  document.querySelectorAll(".filter").forEach(item => { item.classList.toggle("active", item === button); item.setAttribute("aria-pressed",String(item === button)); });
-  renderTools();
-}));
-$("search").addEventListener("input", renderTools);
+$("generative-close")?.addEventListener("click", () => {
+  $("search").value = "";
+  selectMainTier("all", { toggle: false });
+});
+$("generative-aio-launch")?.addEventListener("click", () => { startMultiEdit(); });
+$("search").addEventListener("input", () => renderTools({ animate: true }));
 function startMultiEdit() {
   const multiLock = getToolLockInfo("multi_edit");
   if (multiLock) {
-    notifyLockedTool("Edición múltiple", multiLock);
+    notifyLockedTool("Editor AIO (todo en uno)", multiLock);
     return;
   }
   if($("workspace").open) return;
-  activeCategory="all";
+  activeCategory="aio";
   sessionActive=true;
   sessionBaseName="";
   $("workspace").classList.add("multi-edit-workspace");
@@ -455,7 +564,7 @@ function openTool(tool,{keepSessionFile=false}={}) {
   $("global-warning").hidden=choosingSessionTool;
   $("workspace").querySelector(".workspace-heading .eyebrow").textContent=
     $("workspace").classList.contains("multi-edit-workspace")
-      ? "EDICIÓN MÚLTIPLE · UNA SESIÓN · SIN HISTORIAL"
+      ? "EDITOR AIO (TODO EN UNO) · UNA SESIÓN · SIN HISTORIAL"
       : "ESPACIO TEMPORAL · SIN HISTORIAL";
   $("workspace-title").textContent=tool.name; $("tool-description").textContent=tool.desc;
   const staleBackend=unavailableInBackend(tool);
@@ -537,7 +646,14 @@ function openTool(tool,{keepSessionFile=false}={}) {
     field("ocr_mode","Lectura de texto OCR",{choices:[["auto","Automático (OCR local si es escaneo)"],["force","Forzar nueva lectura OCR en todas las páginas"],["existing_only","Solo capa OCR oculta existente"]],value:"auto"});
   }
   if(["pdf_to_pptx","pdf_to_docx","pdf_to_xlsx"].includes(tool.id)) {
-    const sem=field("scan_editable_mode","Refinar escaneos (OCR + vectores de tablas y diagramas · estilo Acrobat Pro)",{type:"checkbox",hint:"Cuando una página sea un escaneo o esté girada, ejecuta OCR local, reconstruye tablas y diagramas vectoriales editables y limpia texto fantasma del fondo."});
+    if(tool.id==="pdf_to_docx"||tool.id==="pdf_to_pptx") {
+      field("layout_mode","Modo de reconstrucción",{choices:[["retain","Fidelidad visual exacta (posición fija)"],["flow","Documento fluido editable (párrafos, cabeceras e imágenes separadas)"]],value:"retain"});
+    }
+    const db=field("detect_borderless","Detectar tablas sin bordes en PDFs digitales",{type:"checkbox"}); db.checked=true;
+    if(tool.id==="pdf_to_xlsx") {
+      const tc=field("typed_cells","Tipar números, monedas, porcentajes y fechas en Excel",{type:"checkbox"}); tc.checked=true;
+    }
+    const sem=field("scan_editable_mode","Refinar escaneos y páginas mixtas (OCR + vectores de tablas y diagramas)",{type:"checkbox",hint:"Cuando una página sea escaneada, girada o contenga regiones raster sin texto, ejecuta OCR local, reconstruye tablas y diagramas vectoriales editables y limpia texto fantasma del fondo."});
     sem.checked=true;
     const vd=field("vectorize_diagrams","Vectorizar cajas, conectores y diagramas en páginas escaneadas",{type:"checkbox"}); vd.checked=true;
     field("ocr_dpi","DPI de reconocimiento (solo si es escaneo)",{choices:[["150","150 DPI"],["200","200 DPI (Recomendado)"],["300","300 DPI"]],value:"200"});
@@ -550,6 +666,7 @@ function openTool(tool,{keepSessionFile=false}={}) {
     });
   }
   if(tool.id==="office_to_pdf") {
+    field("office_engine","Motor local de conversión",{choices:[["auto","Automático local (LibreOffice / MS Office fallback)"],["ms_office","Microsoft Office local (fidelidad nativa sin macros)"],["libreoffice","LibreOffice headless aislado"]],value:"auto"});
     field("refine_scans","Refinar imágenes escaneadas incrustadas (OCR buscable + vectorizar tablas/diagramas)",{type:"checkbox",hint:"Opcional: si tu archivo de Office contiene capturas o escaneos pegados, intenta reconstruir tablas/diagramas vectoriales y capa de texto buscable en el PDF."});
   }
   if(tool.id==="liquid_compile") field("preset","Tamaño de pantalla objetivo",{choices:[["kindle_6","Kindle 6\""],["mobile","Móvil (320px)"],["tablet_16_9","Tablet 16:9"],["a4","A4"],["letter","Carta"]],value:"kindle_6"});
@@ -606,17 +723,9 @@ function closeWorkspace() {
   if(viewController) viewController.abort();
   const wasMultiEdit=$("workspace").classList.contains("multi-edit-workspace");
   $("workspace").close(); $("workspace").classList.remove("multi-edit-workspace");
-  const multiEditTab=$("multi-edit-tab");
-  if(wasMultiEdit && multiEditTab) {
-    multiEditTab.classList.remove("active");
-    multiEditTab.setAttribute("aria-pressed","false");
-    const allTab=document.querySelector('.filter[data-category="all"]');
-    if(allTab) {
-      allTab.classList.add("active");
-      allTab.setAttribute("aria-pressed","true");
-      activeCategory="all";
-      renderTools();
-    }
+  if(wasMultiEdit) {
+    activeCategory="all";
+    renderTools();
   }
   files=[]; edits=[]; sessionActive=false; sessionBaseName=""; previewImage=null; previewFile=null; $("files").value="";
   $("process-form").reset(); clearResult(); renderFiles(); drawPreview();
@@ -1322,7 +1431,7 @@ window.getEvaToolsCatalog = function() {
     icon: MULTI_EDIT_START.icon,
     category: MULTI_EDIT_START.category,
     level: MULTI_EDIT_START.level,
-    levelLabel: "Edición múltiple",
+    levelLabel: "Editor AIO (todo en uno)",
     desc: MULTI_EDIT_START.desc,
     detail: MULTI_EDIT_START.desc,
     keywords: "multiple sesion cadena editar varias funciones",
@@ -1362,7 +1471,7 @@ window.getEvaToolsCatalog = function() {
 // =========================================================================
 function getAllManagedFeatures() {
   const extraModules = [
-    { id: "multi_edit", name: "Edición múltiple", icon: "✎", levelLabel: "Módulo de sesión" },
+    { id: "multi_edit", name: "Editor AIO (todo en uno)", icon: "✎", levelLabel: "Módulo de sesión" },
     { id: "eva_copilot", name: "Copiloto IA Local", icon: "✦", levelLabel: "Asistente IA" },
     { id: "desktop_tools", name: "Escritorio, cámara e impresión", icon: "🖥️", levelLabel: "Módulo local" },
   ];
@@ -1548,6 +1657,162 @@ function renderAdminFeatureList() {
   }
 }
 
+let lastGeneratedManifestJson = null;
+
+function switchAdminSection(sectionName) {
+  const sections = {
+    features: $("eva-admin-features-view"),
+    portable: $("eva-admin-portable-view"),
+    security: $("eva-admin-security-view"),
+  };
+  document.querySelectorAll("[data-admin-section]").forEach((tab) => {
+    const active = tab.dataset.adminSection === sectionName;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+  });
+  Object.entries(sections).forEach(([key, el]) => {
+    if (el) el.hidden = key !== sectionName;
+  });
+  const resetBtn = $("eva-admin-reset-all");
+  if (resetBtn) resetBtn.hidden = sectionName !== "features";
+}
+
+function renderGlobalPortableConfig(data) {
+  if ($("eva-global-manifest-url")) $("eva-global-manifest-url").value = data.manifest_url || "";
+  if ($("eva-global-package-url")) $("eva-global-package-url").value = data.portable_package_url || "";
+  if ($("eva-global-allowed-hosts")) $("eva-global-allowed-hosts").value = Array.isArray(data.allowed_hosts) ? data.allowed_hosts.join(", ") : "";
+  const syncEl = $("eva-global-sync-portable");
+  if (syncEl) {
+    syncEl.disabled = !data.portable_dir_exists;
+    if (!data.portable_dir_exists) syncEl.checked = false;
+  }
+  const stEl = $("eva-global-portable-status");
+  if (stEl) {
+    const parts = [
+      `Versión repositorio: v${data.app_version || "3.2.0"} · Origen: ${data.manifest_url ? "Nube externa" : "GitHub / Pendiente"}`,
+      data.portable_dir_exists
+        ? `Suite portable detectada (${data.portable_synced ? "sincronizada recién" : (data.portable_manifest_url ? "enlace configurado" : "sin enlace global aún")})`
+        : "Suite portable hermana no encontrada en este directorio padre.",
+    ];
+    stEl.replaceChildren();
+    parts.forEach((line) => {
+      const p = document.createElement("p");
+      p.textContent = line;
+      stEl.append(p);
+    });
+    if (data.generated_manifest) {
+      lastGeneratedManifestJson = JSON.stringify(data.generated_manifest, null, 2);
+      const pre = document.createElement("pre");
+      pre.className = "eva-update-notes";
+      pre.textContent = lastGeneratedManifestJson;
+      stEl.append(pre);
+    }
+    stEl.hidden = false;
+  }
+  const dlBtn = $("eva-global-manifest-download");
+  if (dlBtn) dlBtn.hidden = !lastGeneratedManifestJson;
+}
+
+async function loadGlobalPortableConfig() {
+  try {
+    const res = await fetch("/api/admin/portable-update", { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) renderGlobalPortableConfig(data);
+  } catch (_) {}
+}
+
+document.querySelectorAll("[data-admin-section]").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const target = tab.dataset.adminSection || "features";
+    switchAdminSection(target);
+    if (target === "portable") void loadGlobalPortableConfig();
+  });
+});
+
+$("eva-global-portable-save")?.addEventListener("click", async () => {
+  const errEl = $("eva-global-portable-error");
+  const saveBtn = $("eva-global-portable-save");
+  if (errEl) { errEl.hidden = true; errEl.textContent = ""; }
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const res = await fetch("/api/admin/portable-update", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-PDF-Client": BUILD },
+      body: JSON.stringify({
+        manifest_url: ($("eva-global-manifest-url")?.value || "").trim(),
+        package_url: ($("eva-global-package-url")?.value || "").trim(),
+        allowed_hosts: ($("eva-global-allowed-hosts")?.value || "").trim(),
+        manifest_version: ($("eva-global-manifest-ver")?.value || "").trim(),
+        package_sha256: ($("eva-global-package-sha")?.value || "").trim(),
+        package_notes: ($("eva-global-notes")?.value || "").trim(),
+        sync_portable: Boolean($("eva-global-sync-portable")?.checked),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (errEl) { errEl.textContent = data.error || "No se pudo guardar el enlace global."; errEl.hidden = false; }
+      return;
+    }
+    renderGlobalPortableConfig(data);
+    showEvaToast(data.portable_synced ? "Enlace global guardado y sincronizado al portable." : "Enlace global guardado.");
+  } catch (_) {
+    if (errEl) { errEl.textContent = "Error de conexión al guardar la configuración global."; errEl.hidden = false; }
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+});
+
+$("eva-global-manifest-download")?.addEventListener("click", () => {
+  if (!lastGeneratedManifestJson) return;
+  const blob = new Blob([lastGeneratedManifestJson + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "manifest.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+$("eva-admin-pw-save")?.addEventListener("click", async () => {
+  const errEl = $("eva-admin-pw-error");
+  const btn = $("eva-admin-pw-save");
+  if (errEl) { errEl.hidden = true; errEl.textContent = ""; }
+  const curPw = $("eva-admin-cur-pw")?.value || "";
+  const newPw = $("eva-admin-new-pw")?.value || "";
+  const newPw2 = $("eva-admin-new-pw2")?.value || "";
+  if (newPw.length < 8) {
+    if (errEl) { errEl.textContent = "La nueva contraseña debe tener al menos 8 caracteres."; errEl.hidden = false; }
+    return;
+  }
+  if (newPw !== newPw2) {
+    if (errEl) { errEl.textContent = "Las contraseñas nuevas no coinciden."; errEl.hidden = false; }
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch("/api/admin/password", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-PDF-Client": BUILD },
+      body: JSON.stringify({ current_password: curPw, new_password: newPw }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (errEl) { errEl.textContent = data.error || "No se pudo actualizar la contraseña."; errEl.hidden = false; }
+      return;
+    }
+    if ($("eva-admin-cur-pw")) $("eva-admin-cur-pw").value = "";
+    if ($("eva-admin-new-pw")) $("eva-admin-new-pw").value = "";
+    if ($("eva-admin-new-pw2")) $("eva-admin-new-pw2").value = "";
+    showEvaToast("Contraseña de administrador local actualizada.");
+  } catch (_) {
+    if (errEl) { errEl.textContent = "Error de conexión al actualizar la contraseña."; errEl.hidden = false; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 async function openAdminModal() {
   await checkAdminSession();
   if (adminSession.is_admin) {
@@ -1558,7 +1823,9 @@ async function openAdminModal() {
         featureFlags = data.feature_flags || {};
       }
     } catch (_) {}
+    switchAdminSection("features");
     renderAdminFeatureList();
+    void loadGlobalPortableConfig();
     const dlg = $("eva-admin-dialog");
     if (dlg && !dlg.open) dlg.showModal();
   } else {
@@ -1615,7 +1882,9 @@ $("eva-admin-login-form")?.addEventListener("submit", async (e) => {
     updateAdminTriggerBadge();
     renderTools();
     $("eva-admin-login-dialog")?.close();
+    switchAdminSection("features");
     renderAdminFeatureList();
+    void loadGlobalPortableConfig();
     $("eva-admin-dialog")?.showModal();
     showEvaToast(`Sesión de administrador iniciada (${adminSession.nombre}).`);
   } catch (_) {
@@ -1687,3 +1956,188 @@ $("eva-admin-logout")?.addEventListener("click", async () => {
 });
 
 void checkAdminSession();
+
+// Auto-actualizador (Nube externa HTTPS y respaldo GitHub Releases)
+(function initGithubUpdater() {
+  const openBtn = $("eva-update-btn");
+  const dlg = $("eva-update-dialog");
+  if (!openBtn || !dlg) return;
+  const metaEl = $("eva-update-meta");
+  const summaryEl = $("eva-update-summary");
+  const notesEl = $("eva-update-notes");
+  const errEl = $("eva-update-error");
+  const urlInput = $("eva-update-manifest-url");
+  const saveUrlBtn = $("eva-update-save-url");
+  const checkBtn = $("eva-update-check-btn");
+  const stageBtn = $("eva-update-stage-btn");
+  const applyBtn = $("eva-update-apply-btn");
+
+  const showErr = (msg) => {
+    if (!errEl) return;
+    errEl.textContent = msg || "";
+    errEl.hidden = !msg;
+  };
+
+  const formatSourceLabel = (data) => {
+    if (data.manifest_url) {
+      return `Nube externa (${data.source_host || "HTTPS"})`;
+    }
+    return data.github_repo ? `GitHub (${data.github_repo})` : "GitHub Releases";
+  };
+
+  const renderUpdateState = (data) => {
+    if (urlInput && document.activeElement !== urlInput) {
+      urlInput.value = data.manifest_url || "";
+    }
+    if (metaEl) {
+      metaEl.textContent = `Versión instalada: v${data.current_version || "?"} · Canal ${data.channel || "stable"} · Origen: ${formatSourceLabel(data)}`;
+    }
+    if (data.staged) {
+      if (summaryEl) {
+        summaryEl.textContent = `Actualización v${data.staged.version} descargada y verificada por SHA-256. Lista para aplicar.`;
+      }
+      if (stageBtn) stageBtn.hidden = true;
+      if (applyBtn) applyBtn.hidden = data.can_self_apply === false;
+      if (data.can_self_apply === false && summaryEl) {
+        summaryEl.textContent += " (Modo código fuente: usa la suite portable para aplicar este paquete automáticamente).";
+      }
+    }
+  };
+
+  const refreshLocalStatus = async () => {
+    showErr("");
+    try {
+      const res = await fetch("/api/system/update-status", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) renderUpdateState(data);
+    } catch (_) {}
+  };
+
+  openBtn.addEventListener("click", async () => {
+    await refreshLocalStatus();
+    if (!dlg.open) dlg.showModal();
+  });
+  $("eva-update-close")?.addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+
+  saveUrlBtn?.addEventListener("click", async () => {
+    showErr("");
+    saveUrlBtn.disabled = true;
+    try {
+      const res = await fetch("/api/system/update-config", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-PDF-Client": BUILD,
+        },
+        body: JSON.stringify({ manifest_url: (urlInput?.value || "").trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showErr(data.error || "No se pudo guardar el origen de actualización.");
+        return;
+      }
+      renderUpdateState(data);
+      showEvaToast(data.manifest_url ? "Origen de nube externa guardado." : "Origen restablecido.");
+    } catch (_) {
+      showErr("Error guardando la configuración de actualización.");
+    } finally {
+      saveUrlBtn.disabled = false;
+    }
+  });
+
+  checkBtn?.addEventListener("click", async () => {
+    showErr("");
+    checkBtn.disabled = true;
+    if (summaryEl) summaryEl.textContent = "Consultando origen de actualización…";
+    if (notesEl) notesEl.hidden = true;
+    try {
+      const res = await fetch("/api/system/update-check", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-PDF-Client": BUILD },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showErr(data.error || "No se pudo consultar el origen de actualizaciones.");
+        return;
+      }
+      if (metaEl) {
+        const originLabel = data.update_source === "external_cloud" ? "Nube externa" : "GitHub";
+        metaEl.textContent = `Instalada: v${data.current_version} · Disponible (${originLabel}): v${data.latest_version}`;
+      }
+      if (data.update_available) {
+        if (summaryEl) {
+          const mb = data.asset_size ? ` (${(data.asset_size / 1048576).toFixed(1)} MB)` : "";
+          summaryEl.textContent = `Nueva versión disponible: v${data.latest_version}${mb}.`;
+        }
+        if (notesEl && data.notes) {
+          notesEl.textContent = data.notes;
+          notesEl.hidden = false;
+        }
+        if (stageBtn) stageBtn.hidden = !data.asset_url;
+        if (applyBtn) applyBtn.hidden = !(data.staged && data.staged.version === data.latest_version);
+      } else {
+        if (summaryEl) summaryEl.textContent = `Ya tienes la versión más reciente (v${data.current_version}).`;
+        if (stageBtn) stageBtn.hidden = true;
+        if (applyBtn) applyBtn.hidden = true;
+      }
+    } catch (_) {
+      showErr("Error de red al consultar actualizaciones.");
+    } finally {
+      checkBtn.disabled = false;
+    }
+  });
+
+  stageBtn?.addEventListener("click", async () => {
+    showErr("");
+    stageBtn.disabled = true;
+    if (summaryEl) summaryEl.textContent = "Descargando paquete y verificando SHA-256 / firma…";
+    try {
+      const res = await fetch("/api/system/update-stage", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-PDF-Client": BUILD },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showErr(data.error || "Fallo la descarga o verificación.");
+        return;
+      }
+      if (summaryEl) {
+        summaryEl.textContent = `Paquete v${data.staged.version} verificado correctamente (${data.staged.sha256.slice(0, 12)}…).`;
+      }
+      stageBtn.hidden = true;
+      await refreshLocalStatus();
+      showEvaToast("Actualización verificada y lista para aplicar.");
+    } catch (_) {
+      showErr("Error descargando actualización.");
+    } finally {
+      stageBtn.disabled = false;
+    }
+  });
+
+  applyBtn?.addEventListener("click", async () => {
+    showErr("");
+    applyBtn.disabled = true;
+    try {
+      const res = await fetch("/api/system/update-apply", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-PDF-Client": BUILD },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showErr(data.error || "No se pudo iniciar el reinicio.");
+        return;
+      }
+      if (summaryEl) summaryEl.textContent = data.message || "Reiniciando EVA PDF… Recarga en unos segundos.";
+      setTimeout(() => { window.location.reload(); }, 4500);
+    } catch (_) {
+      showErr("Error al solicitar reinicio de actualización.");
+    } finally {
+      applyBtn.disabled = false;
+    }
+  });
+})();

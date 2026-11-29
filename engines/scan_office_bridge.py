@@ -634,13 +634,15 @@ def _extract_shape_embedded_ocr(
     for sh in shapes:
         bx, by, x1, y1 = sh["bbox_px"]
         bw, bh = x1 - bx, y1 - by
-        if bw * sx > pt_w * 0.55 or bh * sy > pt_h * 0.45:
+        if bw < 14 or bh < 14 or bw * sx > pt_w * 0.55 or bh * sy > pt_h * 0.45:
             continue
         interior = sh["interior_eroded"][by:y1, bx:x1]
         strict_inner = cv2.erode(interior, np.ones((7, 7), np.uint8), iterations=1)
         if cv2.countNonZero(strict_inner) >= 40:
             interior = strict_inner
         if cv2.countNonZero(interior) < 40:
+            continue
+        if cv2.countNonZero(cv2.bitwise_and(ink_mask[by:y1, bx:x1], interior)) < 12:
             continue
         crop = bgr[by:y1, bx:x1].copy()
         fill_bgr = sh["fill_bgr"]

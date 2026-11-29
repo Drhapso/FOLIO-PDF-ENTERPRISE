@@ -40,7 +40,7 @@ LEGACY_OPERATIONS = {
 }
 OPERATIONS = LEGACY_OPERATIONS | set(V2_SPECS)
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp", ".heic", ".heif"}
-OFFICE_TYPES = {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+OFFICE_TYPES = {".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".rtf", ".odt", ".ods", ".odp"}
 # Combinan muchas entradas en un solo resultado.
 COMBINE_OPERATIONS = {"merge", "images_to_pdf", "dossier"}
 # Procesan cada PDF por separado y entregan un ZIP cuando hay varios.
@@ -78,6 +78,31 @@ def libreoffice_path(config: dict) -> str | None:
     return None
 
 
+def detect_ms_office_apps() -> dict[str, bool]:
+    """Detecta aplicaciones Microsoft Office instaladas localmente en Windows vía App Paths."""
+    apps = {"word": False, "excel": False, "powerpoint": False}
+    if os.name != "nt":
+        return apps
+    try:
+        import winreg
+
+        mapping = (("word", "winword.exe"), ("excel", "excel.exe"), ("powerpoint", "powerpnt.exe"))
+        for app_key, exe_name in mapping:
+            for root_hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    sub = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe_name}"
+                    with winreg.OpenKey(root_hive, sub) as key:
+                        exe_path = winreg.QueryValueEx(key, "")[0]
+                        if exe_path and Path(str(exe_path).strip('"')).is_file():
+                            apps[app_key] = True
+                            break
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return apps
+
+
 def detect_scanner_drivers() -> dict:
     if os.name != "nt":
         return {"available": False, "count": 0, "devices": []}
@@ -109,8 +134,14 @@ def detect_scanner_drivers() -> dict:
 def capabilities(config: dict, root: Path) -> dict:
     languages = config["ocr_language"].split("+")
     scanners = detect_scanner_drivers()
+    has_libreoffice = bool(libreoffice_path(config))
+    ms_office = detect_ms_office_apps()
     return {
-        "office": bool(libreoffice_path(config)),
+        "office": has_libreoffice or any(ms_office.values()),
+        "office_engines": {
+            "libreoffice": has_libreoffice,
+            "ms_office": ms_office,
+        },
         "ocr": all((root / "models" / f"{lang}.traineddata").is_file() for lang in languages),
         "ocr_language": config["ocr_language"],
         "scanners": scanners,
@@ -269,6 +300,22 @@ def inspect_document(doc: pdf.Document, options: dict, config: dict) -> dict:
 
 
 def validate_office(path: Path):
+    suffix = path.suffix.lower()
+    if suffix in (".doc", ".xls", ".ppt"):
+        data = path.read_bytes()
+        if not data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            raise ProcessingError("El documento Office clásico no tiene estructura OLE2 válida.")
+        if b"_VBA_PROJECT" in data or b"\x00M\x00a\x00c\x00r\x00o\x00s" in data:
+            raise ProcessingError("No se admiten macros, ActiveX ni objetos incrustados.")
+        return
+    if suffix == ".rtf":
+        raw = path.read_bytes()
+        if not raw.lstrip().startswith(b"{\\rtf"):
+            raise ProcessingError("El documento RTF no tiene cabecera válida.")
+        lowered = raw.lower()
+        if b"\\objdata" in lowered or b"\\object" in lowered:
+            raise ProcessingError("No se admiten objetos incrustados en documentos RTF.")
+        return
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if len(entries) > 10000 or sum(entry.file_size for entry in entries) > 200 * 1024 * 1024:
@@ -289,14 +336,86 @@ def validate_office(path: Path):
                             raise ProcessingError("Quite los vinculos externos del documento OpenDocument.")
 
 
-def convert_office(source: Path, folder: Path, config: dict) -> Path:
+def _convert_office_ms_com(source: Path, target_dir: Path, timeout_seconds: int) -> Path:
+    """Convierte Office a PDF vía COM local de Microsoft Office en subproceso aislado sin macros."""
+    if os.name != "nt":
+        raise ProcessingError("La conversión por COM local de Microsoft Office solo está disponible en Windows.", 503)
+    suffix = source.suffix.lower()
+    out_pdf = target_dir / f"{source.stem}.pdf"
+    if suffix in (".doc", ".docx", ".rtf"):
+        app_kind = "word"
+    elif suffix in (".xls", ".xlsx"):
+        app_kind = "excel"
+    elif suffix in (".ppt", ".pptx"):
+        app_kind = "powerpoint"
+    else:
+        raise ProcessingError("Formato no compatible con automatización Microsoft Office COM.")
+
+    ms_apps = detect_ms_office_apps()
+    if not ms_apps.get(app_kind):
+        raise ProcessingError(f"Microsoft {app_kind.title()} no está instalado localmente.", 503)
+
+    src_escaped = str(source.resolve()).replace("'", "''")
+    dst_escaped = str(out_pdf.resolve()).replace("'", "''")
+    if app_kind == "word":
+        ps_body = (
+            "$app = $null; $doc = $null; "
+            "try { "
+            "$app = New-Object -ComObject Word.Application; "
+            "$app.Visible = $false; $app.DisplayAlerts = 0; $app.AutomationSecurity = 3; "
+            f"$doc = $app.Documents.Open('{src_escaped}', $false, $true); "
+            f"$doc.ExportAsFixedFormat('{dst_escaped}', 17); "
+            "} finally { "
+            "if ($doc -ne $null) { $doc.Close($false) | Out-Null }; "
+            "if ($app -ne $null) { $app.Quit() | Out-Null }; "
+            "}"
+        )
+    elif app_kind == "excel":
+        ps_body = (
+            "$app = $null; $wb = $null; "
+            "try { "
+            "$app = New-Object -ComObject Excel.Application; "
+            "$app.Visible = $false; $app.DisplayAlerts = $false; $app.AutomationSecurity = 3; "
+            f"$wb = $app.Workbooks.Open('{src_escaped}', 0, $true); "
+            f"$wb.ExportAsFixedFormat(0, '{dst_escaped}'); "
+            "} finally { "
+            "if ($wb -ne $null) { $wb.Close($false) | Out-Null }; "
+            "if ($app -ne $null) { $app.Quit() | Out-Null }; "
+            "}"
+        )
+    else:
+        ps_body = (
+            "$app = $null; $prs = $null; "
+            "try { "
+            "$app = New-Object -ComObject PowerPoint.Application; "
+            "$app.AutomationSecurity = 3; "
+            f"$prs = $app.Presentations.Open('{src_escaped}', $true, $false, $false); "
+            f"$prs.SaveAs('{dst_escaped}', 32); "
+            "} finally { "
+            "if ($prs -ne $null) { $prs.Close() | Out-Null }; "
+            "if ($app -ne $null) { $app.Quit() | Out-Null }; "
+            "}"
+        )
+
+    completed = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_body],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=max(10, timeout_seconds - 5),
+        check=False,
+    )
+    if completed.returncode or not out_pdf.is_file():
+        raise ProcessingError("Microsoft Office local no pudo convertir el documento.")
+    return out_pdf
+
+
+def _convert_office_libreoffice(source: Path, folder: Path, target: Path, config: dict) -> Path:
     executable = libreoffice_path(config)
     if not executable:
         raise ProcessingError("LibreOffice no esta instalado o su ruta no es valida.", 503)
-    validate_office(source)
     profile = folder / "office-profile"
     user = profile / "user"
-    user.mkdir(parents=True)
+    user.mkdir(parents=True, exist_ok=True)
     (user / "registrymodifications.xcu").write_text(
         '<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry">'
         '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
@@ -305,8 +424,6 @@ def convert_office(source: Path, folder: Path, config: dict) -> Path:
         '<prop oor:name="AutoSave" oor:op="fuse"><value>false</value></prop></item>'
         '</oor:items>', encoding="utf-8",
     )
-    target = folder / "office-output"
-    target.mkdir()
     completed = subprocess.run(
         [executable, f"-env:UserInstallation={profile.as_uri()}", "--headless",
          "--nologo", "--nodefault", "--norestore", "--convert-to", "pdf",
@@ -320,10 +437,32 @@ def convert_office(source: Path, folder: Path, config: dict) -> Path:
     return result
 
 
+def convert_office(source: Path, folder: Path, config: dict, *, engine: str = "auto") -> Path:
+    validate_office(source)
+    target = folder / "office-output"
+    target.mkdir(exist_ok=True)
+    mode = (engine or "auto").strip().lower()
+    if mode not in {"auto", "libreoffice", "ms_office"}:
+        raise ProcessingError("Motor de conversión Office no válido.")
+    if mode == "ms_office":
+        try:
+            return _convert_office_ms_com(source, target, config["timeout_seconds"])
+        except ProcessingError:
+            if libreoffice_path(config):
+                return _convert_office_libreoffice(source, folder, target, config)
+            raise
+    if mode == "libreoffice":
+        return _convert_office_libreoffice(source, folder, target, config)
+    if libreoffice_path(config):
+        return _convert_office_libreoffice(source, folder, target, config)
+    return _convert_office_ms_com(source, target, config["timeout_seconds"])
+
+
 def validate_options(options: dict):
     if not isinstance(options, dict):
         raise ProcessingError("Opciones no validas.")
-    for key in ("password", "new_password", "pages", "groups", "text", "compression", "preprocess", "target_format", "ocr_mode"):
+    for key in ("password", "new_password", "pages", "groups", "text", "compression",
+                "preprocess", "target_format", "ocr_mode", "layout_mode", "office_engine"):
         if key in options and (not isinstance(options[key], str) or len(options[key]) > 10000):
             raise ProcessingError(f"Opcion no valida: {key}.")
     for key in ("password", "new_password"):
@@ -369,7 +508,7 @@ def process(operation: str, sources: list[Path], options: dict, folder: Path, co
     output = folder / "resultado.pdf"
     notice = ""
     if operation == "office_to_pdf":
-        converted = convert_office(sources[0], folder, config)
+        converted = convert_office(sources[0], folder, config, engine=str(options.get("office_engine", "auto")))
         if options.get("refine_scans"):
             with open_pdf(converted, "", config["max_pages"]) as converted_doc:
                 from engines.scan_office_bridge import refine_pdf_scans_to_vector

@@ -117,13 +117,67 @@
     }, 420);
   }
 
+  let falconCenterDisponible = false;
+  let falconCenterUrl = "http://172.23.174.11:8000/";
+  let falconCenterMotivo = "Red LAN original de Falcon Center (172.23.174.x) no detectada.";
+
+  function esRedOriginalCliente() {
+    const h = (window.location.hostname || "").trim();
+    return h.startsWith("172.23.174.");
+  }
+
   function urlFalconCenter() {
-    const host = (window.location.hostname && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") ? window.location.hostname : "172.23.174.11";
+    if (falconCenterUrl) return falconCenterUrl;
+    const host = esRedOriginalCliente() ? window.location.hostname : "172.23.174.11";
     return `http://${host}:8000/`;
+  }
+
+  function aplicarEstadoBotones(disponible, url, motivo) {
+    falconCenterDisponible = Boolean(disponible);
+    if (url) falconCenterUrl = url;
+    if (motivo) falconCenterMotivo = motivo;
+    const selectores = "[data-fc-retorno], #fcCenterLink, .btn-fc-center, .fc-center-btn";
+    document.querySelectorAll(selectores).forEach((el) => {
+      if (falconCenterDisponible) {
+        el.classList.remove("fc-center-blocked");
+        el.removeAttribute("aria-disabled");
+        el.removeAttribute("data-fc-blocked");
+        el.href = urlFalconCenter();
+        el.title = "Volver al portal central Falcon Center";
+      } else {
+        el.classList.add("fc-center-blocked");
+        el.setAttribute("aria-disabled", "true");
+        el.setAttribute("data-fc-blocked", "1");
+        el.removeAttribute("href");
+        el.title = `Bloqueado fuera de la red LAN original (${falconCenterMotivo})`;
+      }
+    });
+  }
+
+  async function verificarRedFalconCenter() {
+    aplicarEstadoBotones(esRedOriginalCliente(), urlFalconCenter(), falconCenterMotivo);
+    try {
+      const res = await fetch("/api/system/falcon-center", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = await res.json();
+      aplicarEstadoBotones(Boolean(data.available), data.url, data.reason);
+    } catch (_) {
+      aplicarEstadoBotones(esRedOriginalCliente(), urlFalconCenter(), falconCenterMotivo);
+    }
   }
 
   function irACenter(e) {
     if (e) e.preventDefault();
+    if (!falconCenterDisponible) {
+      const toast = document.getElementById("eva-toast");
+      if (toast) {
+        toast.textContent = `🔒 ${falconCenterMotivo}`;
+        toast.classList.add("is-warn");
+        toast.hidden = false;
+        setTimeout(() => { toast.hidden = true; }, 3800);
+      }
+      return;
+    }
     navegar(urlFalconCenter(), "falcon_center", "FALCON CENTER - BAINT", "Regresando a Falcon Center…");
   }
 
@@ -131,9 +185,9 @@
     // Configurar enlaces con data-fc-retorno o id="fcCenterLink" o clase "btn-fc-center"
     const selectores = "[data-fc-retorno], #fcCenterLink, .btn-fc-center, .fc-center-btn";
     document.querySelectorAll(selectores).forEach((el) => {
-      el.href = urlFalconCenter();
       el.addEventListener("click", irACenter);
     });
+    void verificarRedFalconCenter();
 
     // Enlaces de salida con data-fc-dest
     document.querySelectorAll("[data-fc-dest]").forEach((el) => {

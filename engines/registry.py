@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 LEGACY_IMAGE_TYPES = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp", ".heic", ".heif"})
-LEGACY_OFFICE_TYPES = frozenset({".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"})
+LEGACY_OFFICE_TYPES = frozenset({".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".rtf", ".odt", ".ods", ".odp"})
 LEGACY_ALL_UPLOAD_TYPES = (
     frozenset({".pdf", ".html", ".htm", ".epub"}) | LEGACY_IMAGE_TYPES | LEGACY_OFFICE_TYPES
 )

@@ -6,7 +6,7 @@ root = Path(SPECPATH).parent
 datas = []
 binaries = []
 hiddenimports = [
-    "worker", "server", "performance", "advanced_tools", "extended_tools",
+    "worker", "server", "updater", "performance", "advanced_tools", "extended_tools",
     "acrobat_tools", "scan_editor", "export_names", "office_export",
 ] + collect_submodules("engines")
 for package in (
@@ -28,7 +28,7 @@ if (root / "addons").is_dir():
 for language in ("spa", "eng"):
     datas.append((str(root / "models" / f"{language}.traineddata"), "models"))
 for path in (
-    "config/site_config.example.json", "desktop/EVA-Desktop.ps1",
+    "version.json", "config/site_config.example.json", "desktop/EVA-Desktop.ps1",
     "README.md", "CHANGELOG.md", "requirements.txt", "docs",
 ):
     source = root / path

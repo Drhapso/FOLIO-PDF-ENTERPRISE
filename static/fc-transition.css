@@ -35,6 +35,26 @@
   transform: translateY(0);
 }
 
+.btn-fc-center.fc-center-blocked,
+.fc-center-btn.fc-center-blocked {
+  opacity: 0.52;
+  cursor: not-allowed;
+  background: rgba(128, 128, 128, 0.16);
+  color: var(--muted, #7c847a);
+  border-color: var(--border, #9aa396);
+  box-shadow: none;
+  transform: none;
+}
+
+.btn-fc-center.fc-center-blocked:hover,
+.fc-center-btn.fc-center-blocked:hover {
+  background: rgba(128, 128, 128, 0.16);
+  color: var(--muted, #7c847a);
+  border-color: var(--border, #9aa396);
+  box-shadow: none;
+  transform: none;
+}
+
 /* Pantalla de transición FC26 */
 .fc26-overlay {
   position: fixed;

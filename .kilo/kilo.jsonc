@@ -1,0 +1,10 @@
+{
+  "snapshot": false,
+  "mcp": {
+    "rea": {
+      "type": "local",
+      "command": ["npx", "-y", "rea-agents@6.10.1", "mcp"],
+      "enabled": true
+    }
+  }
+}

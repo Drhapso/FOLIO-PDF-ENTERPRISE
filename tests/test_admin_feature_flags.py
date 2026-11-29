@@ -150,7 +150,77 @@ class AdminFeatureFlagsTests(unittest.TestCase):
         self.assertIn('id="eva-admin-btn"', html)
         self.assertIn('id="eva-admin-login-dialog"', html)
         self.assertIn('id="eva-admin-dialog"', html)
+        self.assertIn('id="eva-global-manifest-url"', html)
+        self.assertIn('id="eva-global-package-url"', html)
         self.assertIn('id="fcCenterLink"', html)
+
+    def test_local_admin_db_portable_global_link_and_password_change(self) -> None:
+        from feature_flags import upsert_local_admin
+
+        # Desactivar env vars para probar autenticación desde instance/platform.sqlite3
+        os.environ.pop("EVA_ADMIN_PASSWORD", None)
+        os.environ.pop("EVA_ADMIN_USER", None)
+
+        upsert_local_admin(self.root, "evaadmin", "ClaveInicial#2026", nombre_completo="ADMIN EQUIPO")
+
+        self.assertEqual(self.client.get("/api/admin/portable-update").status_code, 401)
+        login_res = self.client.post(
+            "/api/admin/login",
+            headers=self.headers,
+            json={"username": "evaadmin", "password": "ClaveInicial#2026"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertTrue(login_res.get_json()["is_admin"])
+
+        # Guardar enlace global de nube externa + enlace directo ZIP + generar manifest.json
+        save_res = self.client.post(
+            "/api/admin/portable-update",
+            headers=self.headers,
+            json={
+                "manifest_url": "https://cdn.ejemplo.com/eva/manifest.json",
+                "package_url": "https://drive.google.com/file/d/1XyZ987654/view?usp=sharing",
+                "allowed_hosts": "cdn.ejemplo.com, drive.google.com",
+                "manifest_version": "3.2.5",
+                "package_notes": "Actualización global",
+                "sync_portable": False,
+            },
+        )
+        self.assertEqual(save_res.status_code, 200)
+        body = save_res.get_json()
+        self.assertEqual(body["manifest_url"], "https://cdn.ejemplo.com/eva/manifest.json")
+        self.assertEqual(
+            body["portable_package_url"],
+            "https://drive.google.com/uc?export=download&confirm=t&id=1XyZ987654",
+        )
+        self.assertEqual(body["generated_manifest"]["version"], "3.2.5")
+        self.assertTrue((self.root / "release-artifacts" / "manifest.json").is_file())
+
+        # Cambiar contraseña local y verificar inicio de sesión con la nueva clave
+        pw_res = self.client.post(
+            "/api/admin/password",
+            headers=self.headers,
+            json={"current_password": "ClaveInicial#2026", "new_password": "NuevaClave#2026"},
+        )
+        self.assertEqual(pw_res.status_code, 200)
+        self.client.post("/api/admin/logout", headers=self.headers)
+
+        old_login = self.client.post(
+            "/api/admin/login",
+            headers=self.headers,
+            json={"username": "evaadmin", "password": "ClaveInicial#2026"},
+        )
+        self.assertEqual(old_login.status_code, 401)
+        new_login = self.client.post(
+            "/api/admin/login",
+            headers=self.headers,
+            json={"username": "evaadmin", "password": "NuevaClave#2026"},
+        )
+        self.assertEqual(new_login.status_code, 200)
+
+        # Verificar que platform.sqlite3 mantiene exclusivamente la tabla 'settings'
+        with closing(sqlite3.connect(self.root / "instance" / "platform.sqlite3")) as conn:
+            tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            self.assertEqual(tables, [("settings",)])
 
 
 if __name__ == "__main__":

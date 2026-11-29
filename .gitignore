@@ -13,6 +13,9 @@ addons/pack-nmt/*.argosmodel
 .pytest_cache/
 build/
 dist/
+dist-release/
+release-artifacts/
+EVA PORTABLE SUITE*/
 wheelhouse/
 deploy/release.local.json
 MUESTRAS/

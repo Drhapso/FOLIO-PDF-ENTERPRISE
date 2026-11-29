@@ -1,12 +1,38 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 from pathlib import Path
 
 import pymupdf as pdf
 
 _BULLET_RE = re.compile(r"^([•\-\*\u00b7\u2022\u25cf\u25aa\u25cb]|\(?\d+[\.\)]|\(?[a-zA-Z][\.\)])\s+(.*)$")
+
+
+def _safe_font_size(span: dict, default: float = 10.0) -> float:
+    """Normaliza tamaños tipográficos PDF para evitar divisiones por cero o errores de OOXML."""
+    raw = span.get("size", default)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val) or val <= 0.0:
+        return default
+    return max(0.5, val)
+
+
+def _add_safe_text_redactions(backdrop: pdf.Page, lines: list[dict]) -> None:
+    """Agrega anotaciones de redacción solo para cajas válidas no degeneradas dentro de la página."""
+    page_rect = backdrop.rect
+    for line in lines:
+        for span in line.get("spans", []):
+            raw_bbox = span.get("bbox")
+            if not raw_bbox or len(raw_bbox) != 4:
+                continue
+            r = pdf.Rect(raw_bbox) & page_rect
+            if not r.is_empty and r.width > 0.2 and r.height > 0.2:
+                backdrop.add_redact_annot(r, fill=False)
 
 
 def contains(rect, bbox) -> bool:
@@ -24,13 +50,9 @@ def straight_path(drawing: dict) -> bool:
 
 
 def font_name(span: dict) -> str:
-    name = span.get("font", "Arial").split("+")[-1]
-    for prefix, family in (("Arial", "Arial"), ("TimesNewRoman", "Times New Roman"),
-                           ("CourierNew", "Courier New"), ("Calibri", "Calibri"),
-                           ("Cambria", "Cambria")):
-        if name.startswith(prefix):
-            return family
-    return name.replace("-BoldItalic", "").replace("-Bold", "").replace("-Italic", "")
+    from engines.eva_office_model import map_office_font
+
+    return map_office_font(span.get("font", "Arial"))
 
 
 def rgb(span: dict) -> str:
@@ -44,7 +66,8 @@ def lines_in(lines: list[dict], rect) -> list[dict]:
     ]
 
 
-def page_layout(page: pdf.Page, config: dict) -> dict:
+def page_layout(page: pdf.Page, config: dict, *, detect_borderless: bool = True) -> dict:
+    from engines.eva_office_model import detect_native_borderless_tables
     from pdf_engine import render
 
     visible = [trace["bbox"] for trace in page.get_texttrace()
@@ -76,7 +99,11 @@ def page_layout(page: pdf.Page, config: dict) -> dict:
         for rect in cells:
             x0, y0, x1, y1 = (round(value, 2) for value in rect)
             grid.append((ys.index(y0), xs.index(x0), ys.index(y1) - 1, xs.index(x1) - 1, rect))
-        tables.append({"bbox": table.bbox, "xs": xs, "ys": ys, "cells": grid})
+        tables.append({"bbox": table.bbox, "xs": xs, "ys": ys, "cells": grid, "mode": "ruled"})
+    if detect_borderless:
+        for b_tbl in detect_native_borderless_tables(page, tables):
+            if len(b_tbl["xs"]) <= 64:
+                tables.append(b_tbl)
     visuals = []
     for info in page.get_image_info():
         rect = pdf.Rect(info["bbox"]) & page.rect
@@ -156,7 +183,7 @@ def word_line_box(spans: list[dict]) -> tuple[float, float, float, float]:
     ascent = descent = 0.0
     for span in spans:
         font = metric_font(span)
-        size = max(0.5, round(span["size"] * 2) / 2)
+        size = max(0.5, round(_safe_font_size(span) * 2) / 2)
         up, down = metrics[font.name[:2].lower()] if font and font.name[:2].lower() in metrics else (
             (baseline - span["bbox"][1]) / size, (span["bbox"][3] - baseline) / size)
         ascent, descent = max(ascent, up * size), max(descent, down * size)
@@ -216,7 +243,7 @@ def docx_runs(paragraph, lines: list[dict], line_origin_x: float | None = None, 
         if text == " ":
             text = " " * max(1, math.ceil(target / 70))
         run = paragraph.add_run(text)
-        size = max(0.5, round(span["size"] * 2) / 2)
+        size = max(0.5, round(_safe_font_size(span) * 2) / 2)
         font = metric_font(span)
         if text.isspace() and font:
             # Renderers may ignore negative spacing on spaces; a smaller space keeps tight gaps exact.
@@ -224,9 +251,10 @@ def docx_runs(paragraph, lines: list[dict], line_origin_x: float | None = None, 
             size = min(size, max(1.0, math.floor(target / len(text) / unit * 2) / 2))
         run.font.name = font_name(span)
         run.font.size = Pt(size)
-        run.font.bold = bool(span["flags"] & 16)
-        run.font.italic = bool(span["flags"] & 2)
-        run.font.superscript = bool(span["flags"] & 1)
+        flags = int(span.get("flags", 0))
+        run.font.bold = bool(flags & 16)
+        run.font.italic = bool(flags & 2)
+        run.font.superscript = bool(flags & 1)
         run.font.color.rgb = RGBColor.from_string(rgb(span))
         return word_tracking(run, span, text, size, target)
 
@@ -282,13 +310,18 @@ def word_frame(paragraph, bbox, page_width: float, frame_width: float | None = N
     from docx.shared import Pt
 
     x0, y0, x1, y1 = bbox
+    x0 = max(0.0, float(x0)) if math.isfinite(x0) else 0.0
+    y0 = max(0.0, float(y0)) if math.isfinite(y0) else 0.0
+    y1 = max(y0 + 1.0, float(y1)) if math.isfinite(y1) else y0 + 10.0
     paragraph.paragraph_format.space_before = Pt(0)
     paragraph.paragraph_format.space_after = Pt(0)
-    lh = (y1 - y0) if line_height is None else line_height
+    lh = (y1 - y0) if line_height is None else float(line_height)
+    if not math.isfinite(lh):
+        lh = y1 - y0
     paragraph.paragraph_format.line_spacing = Pt(max(1.0, lh))
     frame = OxmlElement("w:framePr")
-    fw = (page_width - x0) if frame_width is None else frame_width
-    fw = min(max(1.0, fw), max(1.0, page_width - x0))
+    fw = (page_width - x0) if frame_width is None else float(frame_width)
+    fw = min(max(1.0, fw if math.isfinite(fw) else 10.0), max(1.0, page_width - x0))
     for key, value in {
         "x": str(round(x0 * 20)), "y": str(round(y0 * 20)),
         "w": str(round(fw * 20)),
@@ -329,24 +362,30 @@ def _topological_sort_blocks(items: list[dict], page_width: float) -> list[dict]
     return sorted(items, key=lambda b: (round(b["bbox"][1] / 6.0), b["bbox"][0]))
 
 
-def word_table(result, content: dict, lines: list[dict], *, drawings: list[dict] | None = None, show_borders: bool = False) -> None:
+def word_table(result, content: dict, lines: list[dict], *, drawings: list[dict] | None = None,
+               show_borders: bool = False, floating: bool = True) -> None:
     from docx.enum.table import WD_ROW_HEIGHT_RULE
     from docx.oxml import OxmlElement, parse_xml
     from docx.oxml.ns import nsdecls, qn
     from docx.shared import Pt
 
-    xs, ys = content["xs"], content["ys"]
-    table = result.add_table(rows=len(ys) - 1, cols=len(xs) - 1)
+    xs, ys = content.get("xs", []), content.get("ys", [])
+    num_rows, num_cols = len(ys) - 1, len(xs) - 1
+    if num_rows <= 0 or num_cols <= 0:
+        return
+    table = result.add_table(rows=num_rows, cols=num_cols)
     table.autofit = False
     properties = table._tbl.tblPr
-    position = OxmlElement("w:tblpPr")
-    for key, value in {
-        "horzAnchor": "page", "vertAnchor": "page",
-        "tblpX": str(round(xs[0] * 20)), "tblpY": str(round(ys[0] * 20)),
-        "leftFromText": "0", "rightFromText": "0", "topFromText": "0", "bottomFromText": "0",
-    }.items():
-        position.set(qn("w:" + key), value)
-    properties.append(position)
+    # Mantener orden OOXML valido en tblPr: tblpPr antes que tblW/tblBorders/tblLayout/tblCellMar/tblLook
+    if floating:
+        position = OxmlElement("w:tblpPr")
+        for key, value in {
+            "horzAnchor": "page", "vertAnchor": "page",
+            "tblpX": str(round(xs[0] * 20)), "tblpY": str(round(ys[0] * 20)),
+            "leftFromText": "0", "rightFromText": "0", "topFromText": "0", "bottomFromText": "0",
+        }.items():
+            position.set(qn("w:" + key), value)
+        properties.insert(0, position)
     margins = OxmlElement("w:tblCellMar")
     borders = OxmlElement("w:tblBorders")
     for edge in ("top", "left", "bottom", "right"):
@@ -356,6 +395,8 @@ def word_table(result, content: dict, lines: list[dict], *, drawings: list[dict]
         margins.append(margin)
     border_val = "single" if (show_borders and content.get("mode") != "borderless") else "nil"
     border_color = content.get("border_rgb", "444444")
+    if len(border_color) != 6:
+        border_color = "444444"
     for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
         border = OxmlElement("w:" + edge)
         border.set(qn("w:val"), border_val)
@@ -364,44 +405,63 @@ def word_table(result, content: dict, lines: list[dict], *, drawings: list[dict]
             border.set(qn("w:space"), "0")
             border.set(qn("w:color"), border_color)
         borders.append(border)
-    properties.append(margins)
-    properties.append(borders)
+    tbl_look = properties.find(qn("w:tblLook"))
+    if tbl_look is not None:
+        look_idx = list(properties).index(tbl_look)
+        properties.insert(look_idx, borders)
+        properties.insert(look_idx + 1, margins)
+    else:
+        properties.append(borders)
+        properties.append(margins)
     for column, width in zip(table.columns, [b - a for a, b in zip(xs, xs[1:])]):
-        column.width = Pt(width)
+        column.width = Pt(max(1.0, float(width)))
     fills_map = content.get("fills", {})
-    for row, start, end_row, end_col, rect in content["cells"]:
+    occupied: set[tuple[int, int]] = set()
+    for row, start, end_row, end_col, rect in content.get("cells", []):
+        if not (0 <= row <= end_row < num_rows and 0 <= start <= end_col < num_cols):
+            continue
+        span_coords = [(r, c) for r in range(row, end_row + 1) for c in range(start, end_col + 1)]
+        if any(coord in occupied for coord in span_coords):
+            continue
+        occupied.update(span_coords)
         cell = table.cell(row, start)
         if end_row != row or end_col != start:
             cell = cell.merge(table.cell(end_row, end_col))
-        cell.width = Pt(rect[2] - rect[0])
+        cell.width = Pt(max(1.0, float(rect[2] - rect[0])))
         fill_hex = fills_map.get((row, start))
         if fill_hex is None and drawings:
             sampled = cell_fill(drawings, rect)
             if sampled != "FFFFFF":
                 fill_hex = sampled
-        if fill_hex:
+        if fill_hex and len(str(fill_hex)) == 6:
             cell._tc.get_or_add_tcPr().append(
                 parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>')
             )
         cell_lines = sorted(lines_in(lines, rect), key=lambda line: (line["bbox"][1], line["bbox"][0]))
         bottom = rect[1]
-        for index, line in enumerate(cell_lines):
-            paragraph = cell.paragraphs[0] if not index else cell.add_paragraph()
+        emitted = 0
+        for line in cell_lines:
+            if not line.get("spans"):
+                continue
+            paragraph = cell.paragraphs[0] if not emitted else cell.add_paragraph()
+            emitted += 1
             box = pdf.Rect(word_line_box(line["spans"]))
-            paragraph.paragraph_format.space_before = Pt(max(0, box.y0 - bottom))
+            paragraph.paragraph_format.space_before = Pt(max(0.0, box.y0 - bottom))
             paragraph.paragraph_format.space_after = Pt(0)
-            text_width = pdf.Rect(line["spans"][0]["bbox"]).x0
-            text_width = max(pdf.Rect(span["bbox"]).x1 - (len(span["text"]) - len(span["text"].rstrip())) * span["size"] * 0.28
-                             for span in line["spans"]) - text_width
-            paragraph.paragraph_format.left_indent = Pt(max(0, min(box.x0 - rect[0], rect[2] - rect[0] - text_width - 1)))
-            paragraph.paragraph_format.line_spacing = Pt(max(1, box.height))
+            first_x0 = pdf.Rect(line["spans"][0]["bbox"]).x0
+            text_width = max(
+                pdf.Rect(span["bbox"]).x1 - (len(span["text"]) - len(span["text"].rstrip())) * _safe_font_size(span) * 0.28
+                for span in line["spans"]
+            ) - first_x0
+            paragraph.paragraph_format.left_indent = Pt(max(0.0, min(box.x0 - rect[0], rect[2] - rect[0] - text_width - 1)))
+            paragraph.paragraph_format.line_spacing = Pt(max(1.0, box.height))
             docx_runs(paragraph, [line])
             bottom = box.y1
-        if not cell_lines:
+        if not emitted:
             cell.paragraphs[0].paragraph_format.space_after = Pt(0)
             cell.paragraphs[0].paragraph_format.line_spacing = Pt(1)
     for row, height in zip(table.rows, [b - a for a, b in zip(ys, ys[1:])]):
-        row.height = Pt(height)
+        row.height = Pt(max(1.0, float(height)))
         row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
 
 
@@ -464,23 +524,172 @@ def _render_diagrams_backdrop_for_word(analysis: dict, config: dict) -> bytes | 
         return render(pg, 144, config).tobytes("png")
 
 
+def _augment_mixed_page(
+    page: pdf.Page,
+    layout: dict,
+    dpi: int,
+    config: dict,
+    root: Path,
+    opts: dict,
+    stats: dict,
+) -> dict:
+    """Enriquece páginas híbridas (texto nativo + regiones imagen sin texto) con OCR/tablas locales."""
+    from engines.eva_office_model import detect_mixed_scan_regions, extract_mixed_region_content
+
+    if layout.get("fallback"):
+        return layout
+    mixed_rects = detect_mixed_scan_regions(page, layout["lines"])
+    if not mixed_rects:
+        return layout
+
+    extra_lines: list[dict] = []
+    extra_tables: list[dict] = []
+    extra_diagrams: list[dict] = []
+    extra_connectors: list[dict] = []
+    existing_boxes = [pdf.Rect(t["bbox"]) for t in layout["tables"]]
+    for m_rect in mixed_rects:
+        region_res = extract_mixed_region_content(
+            page,
+            m_rect,
+            dpi,
+            config,
+            root,
+            preprocess=str(opts.get("preprocess", "auto")),
+            vectorize_tables=bool(opts.get("vectorize_tables", True)),
+            vectorize_diagrams=bool(opts.get("vectorize_diagrams", True)),
+            ocr_mode=str(opts.get("ocr_mode", "auto")),
+        )
+        if not region_res:
+            continue
+        stats["ocr_used"] = stats["ocr_used"] or bool(region_res.get("ocr_applied"))
+        extra_lines.extend(region_res.get("lines", []))
+        for sh in region_res.get("diagrams", []):
+            extra_diagrams.append(sh)
+            extra_lines.extend(sh.get("embedded_lines", []))
+        extra_connectors.extend(region_res.get("connectors", []))
+        for tbl in region_res.get("tables", []):
+            tb = pdf.Rect(tbl["bbox"])
+            if not any(tb.intersects(eb) for eb in existing_boxes):
+                extra_tables.append(tbl)
+                existing_boxes.append(tb)
+
+    if extra_lines or extra_tables or extra_diagrams:
+        stats["refined_pages"] += 1
+        stats["tables"] += len(extra_tables)
+        stats["diagrams"] += len(extra_diagrams) + len(extra_connectors)
+    return {
+        **layout,
+        "lines": list(layout["lines"]) + extra_lines,
+        "tables": list(layout["tables"]) + extra_tables,
+        "diagrams": list(layout.get("diagrams", [])) + extra_diagrams,
+        "connectors": list(layout.get("connectors", [])) + extra_connectors,
+        "mixed_regions": mixed_rects,
+    }
+
+
+def _emit_word_paragraph(result, para_data: dict, sw: float, layout_mode: str, prev_bottom: float) -> float:
+    """Emite un párrafo agrupado en DOCX respetando alineación, viñetas y modo flow/retain."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt
+
+    p_lines = para_data["lines"]
+    if not p_lines:
+        return prev_bottom
+    px0, py0, px1, py1 = para_data["bbox"]
+    align_str = para_data.get("align", "left")
+    line_count = len(p_lines)
+    line_h = float(para_data.get("line_h", max(6.0, (py1 - py0) / max(1, line_count))))
+    pw = max(1.0, px1 - px0)
+
+    paragraph = result.add_paragraph()
+    p_full_text = " ".join("".join(s.get("text", "") for s in ln.get("spans", [])) for ln in p_lines).strip()
+    is_bullet = bool(_BULLET_RE.match(p_full_text))
+
+    if align_str == "center":
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    elif align_str == "right":
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    elif align_str == "justify":
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    else:
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+    if layout_mode == "flow":
+        paragraph.paragraph_format.space_before = Pt(max(0.0, min(14.0, py0 - prev_bottom)))
+        paragraph.paragraph_format.space_after = Pt(2.0)
+        paragraph.paragraph_format.line_spacing = Pt(max(10.0, line_h))
+        if is_bullet:
+            paragraph.paragraph_format.left_indent = Pt(18.0)
+            paragraph.paragraph_format.first_line_indent = Pt(-18.0)
+        elif px0 > 24.0:
+            paragraph.paragraph_format.left_indent = Pt(min(72.0, px0))
+        docx_runs(paragraph, p_lines, line_origin_x=None, allow_leading_space=False)
+    else:
+        if is_bullet:
+            paragraph.paragraph_format.left_indent = Pt(18.0)
+            paragraph.paragraph_format.first_line_indent = Pt(-18.0)
+        if align_str == "center":
+            if abs(((px0 + px1) / 2.0) - (sw / 2.0)) <= 28.0:
+                word_frame(paragraph, (0.0, py0, sw, py1), sw, frame_width=sw, line_height=line_h)
+            else:
+                word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 12.0, line_height=line_h)
+            docx_runs(paragraph, p_lines, line_origin_x=None, allow_leading_space=False)
+        elif align_str == "right":
+            word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 12.0, line_height=line_h)
+            docx_runs(paragraph, p_lines, line_origin_x=None, allow_leading_space=False)
+        elif align_str == "justify":
+            word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 10.0, line_height=line_h)
+            docx_runs(paragraph, p_lines, line_origin_x=px0)
+        else:
+            word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 10.0, line_height=line_h)
+            docx_runs(paragraph, p_lines, line_origin_x=px0)
+    return py1
+
+
 def word_document(doc: pdf.Document, selected: list[int], output: Path, config: dict,
                   *, options: dict | None = None, root: Path | None = None) -> tuple[int, dict]:
     from docx import Document
     from docx.enum.section import WD_SECTION_START
     from docx.shared import Pt
+    from engines.eva_office_model import (
+        detect_repeated_headers_footers,
+        extract_independent_images,
+        group_native_paragraphs,
+        stamp_eva_metadata,
+    )
     from pdf_engine import integer, render
     from settings import ROOT
 
     opts = options or {}
     scan_editable = bool(opts.get("scan_editable_mode", False))
+    detect_borderless = bool(opts.get("detect_borderless", True))
     layout_mode = str(opts.get("layout_mode", "retain")).strip().lower()
     raw_dpi = opts.get("ocr_dpi", opts.get("dpi", 200))
     dpi = integer(200 if raw_dpi in (None, "") else raw_dpi, 100, 300, "DPI")
-    stats = {"refined_pages": 0, "tables": 0, "diagrams": 0, "ocr_used": False}
+    stats = {"refined_pages": 0, "tables": 0, "diagrams": 0, "ocr_used": False, "headers_footers": 0}
+    eff_root = root or ROOT
 
     result = Document()
+    stamp_eva_metadata(result, kind="docx", title="Documento exportado por EVA PDF")
     fallback = 0
+
+    # Pre-análisis para detección de encabezados/pies repetidos en modo flujo multipágina
+    native_cache: dict[int, dict] = {}
+    hf_info = {"header_lines": set(), "footer_lines": set(), "header_sample": None, "footer_sample": None}
+    if layout_mode == "flow" and len(selected) >= 2:
+        models_for_hf: list[dict] = []
+        for idx, number in enumerate(selected):
+            page = doc[number]
+            lay = page_layout(page, config, detect_borderless=detect_borderless)
+            if scan_editable and not lay["fallback"]:
+                lay = _augment_mixed_page(page, lay, dpi, config, eff_root, opts, stats)
+            native_cache[idx] = lay
+            models_for_hf.append({
+                "height_pt": float(page.rect.height),
+                "lines": lay.get("lines", []) if not lay["fallback"] else [],
+            })
+        hf_info = detect_repeated_headers_footers(models_for_hf)
+
     for index, number in enumerate(selected):
         page = doc[number]
         section = result.sections[0] if not index else result.add_section(WD_SECTION_START.NEW_PAGE)
@@ -490,7 +699,9 @@ def word_document(doc: pdf.Document, selected: list[int], output: Path, config: 
         anchor = result.add_paragraph()
         anchor.paragraph_format.space_before = anchor.paragraph_format.space_after = Pt(0)
         anchor.paragraph_format.line_spacing = Pt(1)
-        layout = page_layout(page, config)
+        layout = native_cache.get(index) or page_layout(page, config, detect_borderless=detect_borderless)
+        if scan_editable and not layout["fallback"] and index not in native_cache:
+            layout = _augment_mixed_page(page, layout, dpi, config, eff_root, opts, stats)
         if layout["fallback"] and scan_editable:
             from engines.scan_office_bridge import analyze_scanned_page_for_office
 
@@ -498,7 +709,7 @@ def word_document(doc: pdf.Document, selected: list[int], output: Path, config: 
                 page,
                 dpi,
                 config,
-                root or ROOT,
+                eff_root,
                 preprocess=str(opts.get("preprocess", "auto")),
                 vectorize_tables=bool(opts.get("vectorize_tables", True)),
                 vectorize_diagrams=bool(opts.get("vectorize_diagrams", True)),
@@ -513,7 +724,6 @@ def word_document(doc: pdf.Document, selected: list[int], output: Path, config: 
             bg_img = _render_diagrams_backdrop_for_word(scanned, config)
             if bg_img:
                 word_background(anchor, bg_img, sw, sh_pt)
-            from docx.enum.text import WD_ALIGN_PARAGRAPH
 
             lines = list(scanned["lines"])
             for sh in scanned["diagrams"]:
@@ -566,62 +776,16 @@ def word_document(doc: pdf.Document, selected: list[int], output: Path, config: 
             for block in sorted_blocks:
                 kind = block["kind"]
                 if kind == "paragraph":
-                    para_data = block["item"]
-                    p_lines = para_data["lines"]
-                    if not p_lines:
-                        continue
-                    px0, py0, px1, py1 = para_data["bbox"]
-                    align_str = para_data.get("align", "left")
-                    line_count = len(p_lines)
-                    line_h = float(para_data.get("line_h", max(6.0, (py1 - py0) / max(1, line_count))))
-                    pw = max(1.0, px1 - px0)
-
-                    paragraph = result.add_paragraph()
-                    p_full_text = " ".join("".join(s.get("text", "") for s in ln.get("spans", [])) for ln in p_lines).strip()
-                    is_bullet = bool(_BULLET_RE.match(p_full_text))
-
-                    if align_str == "center":
-                        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                    elif align_str == "right":
-                        paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-                    elif align_str == "justify":
-                        paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-                    else:
-                        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
-                    if layout_mode == "flow":
-                        paragraph.paragraph_format.space_before = Pt(max(0.0, min(14.0, py0 - prev_bottom)))
-                        paragraph.paragraph_format.space_after = Pt(2.0)
-                        paragraph.paragraph_format.line_spacing = Pt(max(10.0, line_h))
-                        if is_bullet:
-                            paragraph.paragraph_format.left_indent = Pt(18.0)
-                            paragraph.paragraph_format.first_line_indent = Pt(-18.0)
-                        elif px0 > 24.0:
-                            paragraph.paragraph_format.left_indent = Pt(min(72.0, px0))
-                        docx_runs(paragraph, p_lines, line_origin_x=None, allow_leading_space=False)
-                    else:
-                        if is_bullet:
-                            paragraph.paragraph_format.left_indent = Pt(18.0)
-                            paragraph.paragraph_format.first_line_indent = Pt(-18.0)
-                        if align_str == "center":
-                            if abs(((px0 + px1) / 2.0) - (sw / 2.0)) <= 28.0:
-                                word_frame(paragraph, (0.0, py0, sw, py1), sw, frame_width=sw, line_height=line_h)
-                            else:
-                                word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 12.0, line_height=line_h)
-                            docx_runs(paragraph, p_lines, line_origin_x=None, allow_leading_space=False)
-                        elif align_str == "right":
-                            word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 12.0, line_height=line_h)
-                            docx_runs(paragraph, p_lines, line_origin_x=None, allow_leading_space=False)
-                        elif align_str == "justify":
-                            word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 10.0, line_height=line_h)
-                            docx_runs(paragraph, p_lines, line_origin_x=px0)
-                        else:
-                            word_frame(paragraph, (px0, py0, px1, py1), sw, frame_width=pw + 10.0, line_height=line_h)
-                            docx_runs(paragraph, p_lines, line_origin_x=px0)
-                    prev_bottom = py1
+                    prev_bottom = _emit_word_paragraph(result, block["item"], sw, layout_mode, prev_bottom)
 
                 elif kind == "table":
-                    word_table(result, block["item"], lines, show_borders=True)
+                    word_table(
+                        result,
+                        block["item"],
+                        lines,
+                        show_borders=(block["item"].get("mode") != "borderless"),
+                        floating=(layout_mode != "flow"),
+                    )
 
                 elif kind in ("diagram_line", "line"):
                     line = block["item"]
@@ -658,13 +822,75 @@ def word_document(doc: pdf.Document, selected: list[int], output: Path, config: 
             for line in layout["lines"]
         )]
         lines = [line for line in layout["lines"] if tuple(line["dir"]) == (1.0, 0.0)]
-        # Retain marks, signatures and table rules, removing only text rebuilt as editable objects.
+
+        if layout_mode == "flow":
+            section.left_margin = section.right_margin = Pt(36)
+            section.top_margin = section.bottom_margin = Pt(36)
+            if hf_info["header_sample"]:
+                section.header.is_linked_to_previous = False
+                hdr_p = section.header.paragraphs[0]
+                docx_runs(hdr_p, hf_info["header_sample"], line_origin_x=None, allow_leading_space=False)
+                stats["headers_footers"] += len(hf_info["header_sample"])
+            if hf_info["footer_sample"]:
+                section.footer.is_linked_to_previous = False
+                ftr_p = section.footer.paragraphs[0]
+                docx_runs(ftr_p, hf_info["footer_sample"], line_origin_x=None, allow_leading_space=False)
+                stats["headers_footers"] += len(hf_info["footer_sample"])
+
+            body_lines = [
+                ln for l_idx, ln in enumerate(layout["lines"])
+                if tuple(ln.get("dir", (1.0, 0.0))) == (1.0, 0.0)
+                and (index, l_idx) not in hf_info["header_lines"]
+                and (index, l_idx) not in hf_info["footer_lines"]
+            ]
+            paragraphs = group_native_paragraphs(body_lines, tables, float(page.rect.width))
+            flow_blocks: list[dict] = [
+                {"kind": "paragraph", "bbox": p["bbox"], "item": p}
+                for p in paragraphs
+            ]
+            for tbl in tables:
+                flow_blocks.append({"kind": "table", "bbox": tbl["bbox"], "item": tbl})
+            mixed_regions = layout.get("mixed_regions", [])
+            for img in extract_independent_images(page, config):
+                img_rect = pdf.Rect(img["bbox"])
+                if any((img_rect & mr).get_area() > max(1.0, img_rect.get_area()) * 0.80 for mr in mixed_regions):
+                    continue
+                flow_blocks.append({"kind": "image", "bbox": img["bbox"], "item": img})
+
+            drawings = page.get_drawings()
+            prev_bottom = 0.0
+            for block in _topological_sort_blocks(flow_blocks, float(page.rect.width)):
+                if block["kind"] == "paragraph":
+                    prev_bottom = _emit_word_paragraph(result, block["item"], float(page.rect.width), "flow", prev_bottom)
+                elif block["kind"] == "table":
+                    word_table(
+                        result,
+                        block["item"],
+                        lines,
+                        drawings=drawings,
+                        show_borders=(block["item"].get("mode") != "borderless"),
+                        floating=False,
+                    )
+                    prev_bottom = float(block["bbox"][3])
+                elif block["kind"] == "image":
+                    img = block["item"]
+                    ix0, iy0, ix1, iy1 = img["bbox"]
+                    img_w = min(max(12.0, ix1 - ix0), max(12.0, float(page.rect.width) - 72.0))
+                    img_p = result.add_paragraph()
+                    img_p.paragraph_format.space_before = Pt(max(0.0, min(14.0, iy0 - prev_bottom)))
+                    img_p.paragraph_format.space_after = Pt(4.0)
+                    img_p.add_run().add_picture(io.BytesIO(img["png_bytes"]), width=Pt(img_w))
+                    prev_bottom = iy1
+            end = result.add_paragraph()
+            end.paragraph_format.space_after = Pt(0)
+            end.paragraph_format.line_spacing = Pt(1)
+            continue
+
+        # Modo retain: conserva fondo exacto (sin texto reconstruido) y posición fija en página.
         with pdf.open() as background:
             background.insert_pdf(doc, from_page=number, to_page=number)
             backdrop = background[0]
-            for line in lines:
-                for span in line["spans"]:
-                    backdrop.add_redact_annot(span["bbox"], fill=False)
+            _add_safe_text_redactions(backdrop, lines)
             backdrop.apply_redactions(images=0, graphics=0)
             image = render(backdrop, 144, config).tobytes("png")
         word_background(anchor, image, page.rect.width, page.rect.height)
@@ -679,11 +905,7 @@ def word_document(doc: pdf.Document, selected: list[int], output: Path, config: 
             if _BULLET_RE.match(line_text):
                 paragraph.paragraph_format.left_indent = Pt(18.0)
                 paragraph.paragraph_format.first_line_indent = Pt(-18.0)
-            if layout_mode == "flow":
-                paragraph.paragraph_format.space_after = Pt(2.0)
-                paragraph.paragraph_format.line_spacing = Pt(max(10.0, box.height))
-            else:
-                word_frame(paragraph, tuple(box), page.rect.width)
+            word_frame(paragraph, tuple(box), page.rect.width)
             docx_runs(paragraph, [{**line, "spans": spans}])
         for table in tables:
             word_table(result, table, lines)
@@ -701,22 +923,28 @@ def excel_document(doc: pdf.Document, selected: list[int], output: Path, config:
     from openpyxl.drawing.image import Image
     from openpyxl.styles import Border, PatternFill, Side
     from openpyxl.utils import get_column_letter
+    from engines.eva_office_model import parse_typed_excel_value, stamp_eva_metadata
     from pdf_engine import excel_text, integer, render
     from settings import ROOT
 
     opts = options or {}
     scan_editable = bool(opts.get("scan_editable_mode", False))
-    layout_mode = str(opts.get("layout_mode", "retain")).strip().lower()
+    detect_borderless = bool(opts.get("detect_borderless", True))
+    typed_cells = bool(opts.get("typed_cells", True))
     raw_dpi = opts.get("ocr_dpi", opts.get("dpi", 200))
     dpi = integer(200 if raw_dpi in (None, "") else raw_dpi, 100, 300, "DPI")
     stats = {"refined_pages": 0, "tables": 0, "diagrams": 0, "ocr_used": False}
+    eff_root = root or ROOT
 
     workbook = Workbook()
     workbook.remove(workbook.active)
+    stamp_eva_metadata(workbook, kind="xlsx", title="Tablas exportadas por EVA PDF")
     fallback = 0
     for number in selected:
         page = doc[number]
-        layout = page_layout(page, config)
+        layout = page_layout(page, config, detect_borderless=detect_borderless)
+        if scan_editable and not layout["fallback"]:
+            layout = _augment_mixed_page(page, layout, dpi, config, eff_root, opts, stats)
         sheet = workbook.create_sheet(f"Pagina {number + 1}")
         sheet.sheet_view.showGridLines = False
         reference = workbook.create_sheet(f"Original {number + 1}")
@@ -733,7 +961,7 @@ def excel_document(doc: pdf.Document, selected: list[int], output: Path, config:
                 page,
                 dpi,
                 config,
-                root or ROOT,
+                eff_root,
                 preprocess=str(opts.get("preprocess", "auto")),
                 vectorize_tables=bool(opts.get("vectorize_tables", True)),
                 vectorize_diagrams=bool(opts.get("vectorize_diagrams", True)),
@@ -776,7 +1004,7 @@ def excel_document(doc: pdf.Document, selected: list[int], output: Path, config:
                 style_excel_cell(cell, spans)
                 if drawings:
                     cell.fill = PatternFill("solid", fgColor=cell_fill(drawings, content["bbox"]))
-                sheet.row_dimensions[row_index].height = max(span["size"] for span in spans) * 1.5
+                sheet.row_dimensions[row_index].height = max(_safe_font_size(span) for span in spans) * 1.5
                 if columns > 1:
                     sheet.merge_cells(start_row=row_index, start_column=1,
                                       end_row=row_index, end_column=columns)
@@ -795,12 +1023,19 @@ def excel_document(doc: pdf.Document, selected: list[int], output: Path, config:
                 for row, column, end_row, end_col, rect in content["cells"]:
                     cell_lines = lines_in(layout["lines"], rect)
                     text = "\n".join(" ".join(span["text"] for span in line["spans"]) for line in cell_lines)
-                    cell = sheet.cell(row_index + row, column + 1, excel_text(text))
+                    if typed_cells and "\n" not in text.strip():
+                        val, num_fmt = parse_typed_excel_value(text)
+                    else:
+                        val, num_fmt = excel_text(text), None
+                    cell = sheet.cell(row_index + row, column + 1, val)
                     spans = [span for line in cell_lines for span in line["spans"]]
                     style_excel_cell(cell, spans)
+                    if num_fmt:
+                        cell.number_format = num_fmt
                     fill_hex = tbl_fills.get((row, column)) or (cell_fill(drawings, rect) if drawings else "FFFFFF")
                     cell.fill = PatternFill("solid", fgColor=fill_hex)
-                    cell.border = Border(*(Side(style="thin", color="808080") for _ in range(4)))
+                    if content.get("mode") != "borderless":
+                        cell.border = Border(*(Side(style="thin", color="808080") for _ in range(4)))
                     if row != end_row or column != end_col:
                         sheet.merge_cells(start_row=row_index + row, start_column=column + 1,
                                           end_row=row_index + end_row, end_column=end_col + 1)
@@ -819,8 +1054,9 @@ def style_excel_cell(cell, spans: list[dict]) -> None:
     cell.alignment = Alignment(vertical="top", wrap_text=True)
     if spans:
         span = spans[0]
-        cell.font = Font(name=font_name(span), size=span["size"], bold=bool(span["flags"] & 16),
-                         italic=bool(span["flags"] & 2), color=rgb(span))
+        flags = int(span.get("flags", 0))
+        cell.font = Font(name=font_name(span), size=_safe_font_size(span), bold=bool(flags & 16),
+                         italic=bool(flags & 2), color=rgb(span))
 
 
 def ppt_runs(frame, lines: list[dict], scale: float, *, word_wrap: bool = False, align_center: bool = False) -> None:
@@ -844,9 +1080,10 @@ def ppt_runs(frame, lines: list[dict], scale: float, *, word_wrap: bool = False,
             separator = " " if previous is not None and span["bbox"][0] - previous["bbox"][2] > 1 else ""
             run.text = separator + clean_text(span["text"])
             run.font.name = font_name(span)
-            run.font.size = Pt(max(1, span["size"] * scale))
-            run.font.bold = bool(span["flags"] & 16)
-            run.font.italic = bool(span["flags"] & 2)
+            run.font.size = Pt(max(1.0, _safe_font_size(span) * scale))
+            flags = int(span.get("flags", 0))
+            run.font.bold = bool(flags & 16)
+            run.font.italic = bool(flags & 2)
             run.font.color.rgb = RGBColor.from_string(rgb(span))
             previous = span
 
@@ -958,24 +1195,34 @@ def powerpoint_document(doc: pdf.Document, selected: list[int], output: Path, co
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.util import Inches
+    from engines.eva_office_model import (
+        extract_independent_images,
+        group_native_paragraphs,
+        stamp_eva_metadata,
+    )
     from pdf_engine import integer, render
     from settings import ROOT
 
     opts = options or {}
     scan_editable = bool(opts.get("scan_editable_mode", False))
+    detect_borderless = bool(opts.get("detect_borderless", True))
     layout_mode = str(opts.get("layout_mode", "retain")).strip().lower()
     raw_dpi = opts.get("ocr_dpi", opts.get("dpi", 200))
     dpi = integer(200 if raw_dpi in (None, "") else raw_dpi, 100, 300, "DPI")
     stats = {"refined_pages": 0, "tables": 0, "diagrams": 0, "ocr_used": False}
+    eff_root = root or ROOT
 
     presentation = Presentation()
+    stamp_eva_metadata(presentation, kind="pptx", title="Presentacion exportada por EVA PDF")
     first = doc[selected[0]].rect
     presentation.slide_width = Inches(10)
     presentation.slide_height = Inches(max(1, min(56, 10 * first.height / first.width)))
     fallback = 0
     for s_idx, number in enumerate(selected):
         page = doc[number]
-        layout = page_layout(page, config)
+        layout = page_layout(page, config, detect_borderless=detect_borderless)
+        if scan_editable and not layout["fallback"]:
+            layout = _augment_mixed_page(page, layout, dpi, config, eff_root, opts, stats)
         slide = presentation.slides.add_slide(presentation.slide_layouts[6])
         width, height = int(presentation.slide_width), int(presentation.slide_height)
         ratio = min(width / page.rect.width, height / page.rect.height)
@@ -988,7 +1235,7 @@ def powerpoint_document(doc: pdf.Document, selected: list[int], output: Path, co
                 page,
                 dpi,
                 config,
-                root or ROOT,
+                eff_root,
                 preprocess=str(opts.get("preprocess", "auto")),
                 vectorize_tables=bool(opts.get("vectorize_tables", True)),
                 vectorize_diagrams=bool(opts.get("vectorize_diagrams", True)),
@@ -1070,16 +1317,59 @@ def powerpoint_document(doc: pdf.Document, selected: list[int], output: Path, co
                 for line in layout["lines"]
             )]
             lines = [line for line in layout["lines"] if tuple(line["dir"]) == (1.0, 0.0)]
+            if layout_mode == "flow":
+                slide.background.fill.solid()
+                slide.background.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+                for img in extract_independent_images(page, config):
+                    ix0, iy0, ix1, iy1 = img["bbox"]
+                    slide.shapes.add_picture(
+                        io.BytesIO(img["png_bytes"]),
+                        left + int(ix0 * ratio),
+                        top + int(iy0 * ratio),
+                        width=max(1, int((ix1 - ix0) * ratio)),
+                        height=max(1, int((iy1 - iy0) * ratio)),
+                    )
+                if layout.get("diagrams") or layout.get("connectors"):
+                    _add_ppt_diagram_shapes(slide, layout.get("diagrams", []), layout.get("connectors", []), left, top, ratio)
+                for table in tables:
+                    xs, ys = table["xs"], table["ys"]
+                    shape = slide.shapes.add_table(
+                        len(ys) - 1, len(xs) - 1, left + int(xs[0] * ratio), top + int(ys[0] * ratio),
+                        max(1, int((xs[-1] - xs[0]) * ratio)), max(1, int((ys[-1] - ys[0]) * ratio)),
+                    )
+                    for column, size in zip(shape.table.columns, [b - a for a, b in zip(xs, xs[1:])]):
+                        column.width = max(1, int(size * ratio))
+                    for row, size in zip(shape.table.rows, [b - a for a, b in zip(ys, ys[1:])]):
+                        row.height = max(1, int(size * ratio))
+                    for row, column, end_row, end_col, rect in table["cells"]:
+                        cell = shape.table.cell(row, column)
+                        if row != end_row or column != end_col:
+                            cell.merge(shape.table.cell(end_row, end_col))
+                        if table.get("mode", "ruled") == "ruled":
+                            _set_ppt_cell_borders(cell, "555555", 1.0)
+                        cell.fill.solid()
+                        cell.fill.fore_color.rgb = RGBColor.from_string(cell_fill(drawings, rect))
+                        ppt_runs(cell.text_frame, lines_in(lines, rect), ratio / 12700, word_wrap=True)
+                for para in group_native_paragraphs(lines, tables, float(page.rect.width)):
+                    px0, py0, px1, py1 = para["bbox"]
+                    shape = slide.shapes.add_textbox(
+                        left + int(px0 * ratio),
+                        top + int(py0 * ratio),
+                        max(1, int((px1 - px0 + 8) * ratio)),
+                        max(1, int((py1 - py0 + 4) * ratio)),
+                    )
+                    ppt_runs(shape.text_frame, para["lines"], ratio / 12700, word_wrap=len(para["lines"]) > 1)
+                continue
             with pdf.open() as background:
                 background.insert_pdf(doc, from_page=number, to_page=number)
                 backdrop = background[0]
-                for line in lines:
-                    for span in line["spans"]:
-                        backdrop.add_redact_annot(span["bbox"], fill=False)
+                _add_safe_text_redactions(backdrop, lines)
                 backdrop.apply_redactions(images=0, graphics=0)
                 image = render(backdrop, 144, config).tobytes("png")
         slide.shapes.add_picture(io.BytesIO(image), left, top,
                                  width=int(page.rect.width * ratio), height=int(page.rect.height * ratio))
+        if layout.get("diagrams") or layout.get("connectors"):
+            _add_ppt_diagram_shapes(slide, layout.get("diagrams", []), layout.get("connectors", []), left, top, ratio)
         for table in tables:
             xs, ys = table["xs"], table["ys"]
             shape = slide.shapes.add_table(

@@ -1,0 +1,87 @@
+name: Build Portable Release Package (Manual Dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión semántica sin 'v' (ej. 3.2.1)"
+        required: true
+        type: string
+      package_url:
+        description: "URL HTTPS directa en nube externa para eva-core-win64.zip (opcional)"
+        required: false
+        default: ""
+        type: string
+      notes:
+        description: "Notas de lanzamiento"
+        required: false
+        default: "Nueva actualización de funciones y mejoras locales de EVA PDF Enterprise."
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repositorio liviano
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.14 x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          architecture: "x64"
+
+      - name: Instalar dependencias y PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Resolver versión de release
+        id: meta
+        shell: pwsh
+        run: |
+          $raw = "${{ github.event.inputs.version }}".TrimStart("v")
+          if ($raw -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Versión semántica inválida: $raw"
+          }
+          echo "version=$raw" >> $env:GITHUB_OUTPUT
+
+          $vFile = Get-Content -LiteralPath "version.json" -Raw | ConvertFrom-Json
+          $vFile.app_version = $raw
+          $vFile | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "version.json" -Encoding UTF8
+
+      - name: Ejecutar pruebas unitarias críticas
+        run: |
+          python -m unittest tests.test_updater tests.test_office_enhancements tests.test_platform.PlatformTests.test_health_and_page -v
+
+      - name: Compilar EVA-PDF portable (PyInstaller)
+        run: |
+          python -m PyInstaller --noconfirm --distpath dist-release --workpath build-release deploy/eva-pdf.spec
+
+      - name: Generar paquete y manifest.json para nube externa
+        env:
+          EVA_UPDATE_SIGNING_KEY: ${{ secrets.EVA_UPDATE_SIGNING_KEY }}
+        run: |
+          $pkgUrl = "${{ github.event.inputs.package_url }}".Trim()
+          $manifestArgs = @(
+            "deploy/release_manifest.py",
+            "--payload-dir", "dist-release/EVA-PDF",
+            "--output-dir", "release-artifacts",
+            "--version", "${{ steps.meta.outputs.version }}",
+            "--repo", "${{ github.repository }}",
+            "--notes", "${{ github.event.inputs.notes }}"
+          )
+          if ($pkgUrl) {
+            $manifestArgs += @("--package-url", $pkgUrl)
+          }
+          python @manifestArgs
+
+      - name: Subir artefactos de compilación para descarga hacia nube externa
+        uses: actions/upload-artifact@v4
+        with:
+          name: eva-core-v${{ steps.meta.outputs.version }}-win64
+          path: release-artifacts/
+          retention-days: 14

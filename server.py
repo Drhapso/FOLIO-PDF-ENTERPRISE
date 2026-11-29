@@ -33,15 +33,85 @@ from feature_flags import (
     load_or_create_secret,
     record_login_failure,
     update_feature_flags,
+    upsert_local_admin,
 )
 from isolation import InstanceLock, ProcessTree, worker_command
 from pdf_engine import BULK_OPERATIONS, OPERATIONS, ProcessingError, capabilities, file_limit
 from settings import ROOT, load_settings
 from workload import AdmissionError, HEAVY_OPERATIONS, WorkloadQueue
 from recovery_events import install_recovery, report_failure, request_recovery
+from updater import (
+    UpdateError,
+    check_for_updates,
+    get_global_portable_config,
+    launch_external_updater,
+    save_global_portable_config,
+    save_update_config,
+    stage_update,
+    update_status,
+)
 
-CLIENT_BUILD = "2026-11-25-admin-features-1"
+CLIENT_BUILD = "2026-11-29-admin-global-update-1"
 LOG = logging.getLogger("pdf_lan")
+_FC_LAN_CACHE: dict[str, object] = {"ts": 0.0, "result": None}
+_FC_LAN_LOCK = threading.Lock()
+
+
+def detect_falcon_center_lan(request_host: str = "") -> dict:
+    """Detecta internamente si el servidor o cliente pertenece a la red LAN original de Falcon Center."""
+    import socket
+
+    target_host = os.environ.get("EVA_FALCON_CENTER_HOST", "172.23.174.11").strip() or "172.23.174.11"
+    target_port = int(os.environ.get("EVA_FALCON_CENTER_PORT", "8000"))
+    prefix = os.environ.get("EVA_FALCON_CENTER_SUBNET_PREFIX", "172.23.174.").strip()
+
+    req_hostname = (request_host.split(":", 1)[0] if request_host else "").strip()
+    now = time.monotonic()
+    with _FC_LAN_LOCK:
+        cached = _FC_LAN_CACHE.get("result")
+        if cached and (now - float(_FC_LAN_CACHE.get("ts", 0.0))) < 15.0 and not req_hostname.startswith(prefix):
+            return dict(cached)  # type: ignore[arg-type]
+
+    local_ips: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            if info and info[4]:
+                local_ips.add(str(info[4][0]))
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.settimeout(0.2)
+            probe.connect((target_host, target_port))
+            local_ips.add(str(probe.getsockname()[0]))
+    except OSError:
+        pass
+
+    in_original_lan = any(ip.startswith(prefix) for ip in local_ips) or (
+        bool(prefix) and req_hostname.startswith(prefix)
+    )
+    reachable = False
+    if in_original_lan:
+        try:
+            with socket.create_connection((target_host, target_port), timeout=0.35):
+                reachable = True
+        except OSError:
+            reachable = False
+
+    available = bool(in_original_lan and reachable)
+    result = {
+        "available": available,
+        "url": f"http://{target_host}:{target_port}/",
+        "subnet_prefix": prefix,
+        "in_original_lan": in_original_lan,
+        "reachable": reachable,
+        "reason": "" if available else f"Red LAN original de Falcon Center ({prefix}x) no detectada.",
+    }
+    if not req_hostname.startswith(prefix):
+        with _FC_LAN_LOCK:
+            _FC_LAN_CACHE["ts"] = now
+            _FC_LAN_CACHE["result"] = dict(result)
+    return result
 INLINE_RESULT_BYTES = 64 * 1024 * 1024
 STREAM_CHUNK = 1024 * 1024
 MAX_ORPHAN_FOLDERS = 20
@@ -283,17 +353,24 @@ def create_app(root: Path = ROOT) -> Flask:
 
     @app.get("/health")
     def health():
+        up = update_status(root)
         if app.extensions.get("cleanup_failed"):
-            return jsonify(app="pdf-lan", status="cleanup_failed", client_build=CLIENT_BUILD), 503
-        return jsonify(app="pdf-lan", status="ok", client_build=CLIENT_BUILD)
+            return jsonify(app="pdf-lan", status="cleanup_failed", client_build=CLIENT_BUILD,
+                           app_version=up["current_version"]), 503
+        return jsonify(app="pdf-lan", status="ok", client_build=CLIENT_BUILD,
+                       app_version=up["current_version"])
 
     @app.get("/api/capabilities")
     def available():
+        up = update_status(root)
         return jsonify(**capabilities(config, ROOT), max_upload_mb=config["max_upload_mb"],
                        max_file_mb=config["max_file_mb"], max_parallel_jobs=config["max_parallel_jobs"],
                        max_batch_files=config["max_batch_files"], bulk_operations=sorted(BULK_OPERATIONS),
                        max_files=config["max_files"], max_pages=config["max_pages"],
                        timeout_seconds=config["timeout_seconds"], build=CLIENT_BUILD,
+                       app_version=up["current_version"],
+                       portable_mode=up["portable_mode"],
+                       falcon_center=detect_falcon_center_lan(request.host),
                        performance=config["performance"],
                        ai_mode=config.get("ai_mode", "disabled"),
                        wasm_viewer=bool(config.get("allow_wasm_viewer", False)),
@@ -387,6 +464,66 @@ def create_app(root: Path = ROOT) -> Flask:
             return jsonify(error=str(exc)), 400
         return jsonify(ok=True, feature_flags=saved)
 
+    @app.get("/api/admin/portable-update")
+    def admin_get_portable_update():
+        if not session.get("eva_is_admin"):
+            return jsonify(error="Acceso restringido a administradores."), 401
+        return jsonify(ok=True, **get_global_portable_config(root))
+
+    @app.post("/api/admin/portable-update")
+    def admin_save_portable_update():
+        if not session.get("eva_is_admin"):
+            return jsonify(error="Acceso restringido a administradores."), 401
+        data = request.get_json(silent=True) or {}
+        manifest_url = str(data.get("manifest_url") or "").strip()
+        package_url = str(data.get("package_url") or "").strip()
+        sync_portable = bool(data.get("sync_portable", True))
+        manifest_version = str(data.get("manifest_version") or "").strip()
+        package_sha256 = str(data.get("package_sha256") or "").strip()
+        package_notes = str(data.get("package_notes") or "").strip()
+        raw_hosts = data.get("allowed_hosts")
+        if isinstance(raw_hosts, str):
+            allowed_hosts = [h.strip() for h in raw_hosts.split(",") if h.strip()]
+        elif isinstance(raw_hosts, list):
+            allowed_hosts = [str(h).strip() for h in raw_hosts if str(h).strip()]
+        else:
+            allowed_hosts = None
+        try:
+            res = save_global_portable_config(
+                root,
+                manifest_url=manifest_url,
+                package_url=package_url,
+                allowed_hosts=allowed_hosts,
+                sync_portable=sync_portable,
+                manifest_version=manifest_version,
+                package_sha256=package_sha256,
+                package_notes=package_notes,
+            )
+            return jsonify(ok=True, **res)
+        except UpdateError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+
+    @app.post("/api/admin/password")
+    def admin_change_password():
+        if not session.get("eva_is_admin"):
+            return jsonify(error="Acceso restringido a administradores."), 401
+        data = request.get_json(silent=True) or {}
+        current_pw = str(data.get("current_password") or "")
+        new_pw = str(data.get("new_password") or "")
+        username = str(session.get("eva_admin_user") or "admin").strip()
+        if not authenticate_admin(root, username, current_pw):
+            return jsonify(ok=False, error="La contraseña actual no es correcta."), 401
+        try:
+            updated = upsert_local_admin(
+                root,
+                username,
+                new_pw,
+                nombre_completo=str(session.get("eva_admin_nombre") or "ADMINISTRADOR LOCAL EVA PDF"),
+            )
+            return jsonify(ok=True, username=updated["username"], nombre=updated["nombre_completo"])
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+
     @app.get("/api/queue/<token>")
     def queue_status(token: str):
         if not re.fullmatch(r"[a-f0-9]{32}", token):
@@ -430,6 +567,74 @@ def create_app(root: Path = ROOT) -> Flask:
         except Exception as error:
             LOG.error("Fallo al iniciar accion de escritorio: %s", error)
             return jsonify(error="No se pudo iniciar la accion en el sistema."), 500
+
+    @app.get("/api/system/falcon-center")
+    def system_falcon_center():
+        return jsonify(ok=True, **detect_falcon_center_lan(request.host))
+
+    @app.post("/api/system/update-check")
+    def system_update_check():
+        try:
+            info = check_for_updates(root)
+            info.pop("manifest", None)
+            return jsonify(ok=True, **info)
+        except UpdateError as err:
+            return jsonify(ok=False, error=str(err)), 502
+
+    @app.get("/api/system/update-status")
+    def system_update_status():
+        return jsonify(ok=True, **update_status(root))
+
+    @app.post("/api/system/update-config")
+    def system_update_config():
+        is_local = request.remote_addr in ("127.0.0.1", "::1", "localhost")
+        if not (is_local or session.get("eva_is_admin")):
+            return jsonify(ok=False, error="Solo el equipo anfitrión o administrador puede cambiar el origen de actualización."), 403
+        data = request.get_json(silent=True) or {}
+        manifest_url = str(data.get("manifest_url") or "").strip()
+        allowed_hosts = data.get("allowed_hosts")
+        if allowed_hosts is not None and not isinstance(allowed_hosts, list):
+            return jsonify(ok=False, error="allowed_hosts debe ser una lista."), 400
+        try:
+            st = save_update_config(root, manifest_url=manifest_url, allowed_hosts=allowed_hosts)
+            return jsonify(ok=True, **st)
+        except UpdateError as err:
+            return jsonify(ok=False, error=str(err)), 400
+
+    @app.post("/api/system/update-stage")
+    def system_update_stage():
+        try:
+            staged = stage_update(root)
+            return jsonify(ok=True, staged=staged)
+        except UpdateError as err:
+            return jsonify(ok=False, error=str(err)), 422
+
+    @app.post("/api/system/update-apply")
+    def system_update_apply():
+        with queue.condition:
+            if queue.active or queue.pending:
+                return jsonify(ok=False, error="Hay trabajos en curso o en cola. Espera a que terminen antes de reiniciar."), 409
+        try:
+            script = launch_external_updater(
+                root,
+                target_pid=os.getpid(),
+                host=config["host"],
+                port=int(config["port"]),
+            )
+        except UpdateError as err:
+            return jsonify(ok=False, error=str(err)), 409
+
+        def _graceful_exit():
+            time.sleep(0.4)
+            try:
+                app.extensions["instance_lock"].close()
+            except OSError:
+                pass
+            os._exit(0)
+
+        threading.Thread(target=_graceful_exit, daemon=True).start()
+        return jsonify(ok=True, restarting=True, updater_script=script.name,
+                       message="Actualización verificada. EVA PDF se está reiniciando para aplicarla.")
 
     @app.post("/api/copilot/chat")
     def copilot_chat():
@@ -601,8 +806,12 @@ def create_app(root: Path = ROOT) -> Flask:
                 header = saved_path.read_bytes()[:16]
                 if suffix == ".pdf" and not header.startswith(b"%PDF-"):
                     raise ProcessingError(f"{prefix}El documento no es un PDF valido.", 422)
-                elif suffix in (".docx", ".xlsx", ".pptx") and not header.startswith(b"PK\x03\x04"):
-                    raise ProcessingError(f"{prefix}El archivo de Office no tiene formato OpenXML válido.", 422)
+                elif suffix in (".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp") and not header.startswith(b"PK\x03\x04"):
+                    raise ProcessingError(f"{prefix}El archivo de Office no tiene formato OpenXML/ODF válido.", 422)
+                elif suffix in (".doc", ".xls", ".ppt") and not header.startswith(b"\xd0\xcf\x11\xe0"):
+                    raise ProcessingError(f"{prefix}El archivo Office clásico no tiene cabecera OLE2 válida.", 422)
+                elif suffix == ".rtf" and not header.lstrip().startswith(b"{\\rtf"):
+                    raise ProcessingError(f"{prefix}El archivo RTF no tiene cabecera válida.", 422)
                 elif suffix in (".jpg", ".jpeg") and not header.startswith(b"\xff\xd8\xff"):
                     raise ProcessingError(f"{prefix}La imagen no coincide con el formato JPEG.", 422)
                 elif suffix == ".png" and not header.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -682,7 +891,8 @@ def create_app(root: Path = ROOT) -> Flask:
             result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
             if not result["ok"]:
                 if result.get("category"):
-                    LOG.warning("Trabajo rechazado por el motor: %s", result["category"])
+                    LOG.warning("Trabajo rechazado por el motor: op=%s status=%s category=%s",
+                                operation, result.get("status"), result["category"])
                 raise ProcessingError(result["error"], result["status"])
             output = folder / result["file"]
             if output.parent != folder or not output.is_file():

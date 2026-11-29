@@ -82,6 +82,7 @@
       <span class="network"><span></span> Entorno local</span>
       <a href="#eva-copilot" class="header-copilot-link">✦ Copiloto IA Local</a>
       <a href="#privacidad" class="header-privacy-link">Privacidad</a>
+      <button type="button" id="eva-update-btn" class="icon-button eva-update-trigger" aria-label="Buscar actualizaciones en GitHub" title="Actualizaciones GitHub (EVA PDF)">🔄</button>
       <button id="theme" class="icon-button" aria-label="Cambiar tema" title="Cambiar tema">◐</button>
       <button type="button" id="eva-admin-btn" class="icon-button eva-admin-trigger" aria-label="Administrador de funciones" title="Acceso Administrador · Habilitar o inhabilitar funciones">🔐 Admin</button>
     </div>
@@ -155,14 +156,22 @@
 
     <section id="herramientas" class="tools-section" aria-labelledby="tools-title">
       <div class="section-heading"><div><span class="eyebrow muted">UNA HERRAMIENTA PARA CADA TAREA</span><h2 id="tools-title">Tu mesa de herramientas</h2></div><span id="tool-count" class="tool-count">Herramientas locales</span></div>
-      <div class="toolbar"><div class="filters" role="group" aria-label="Filtrar herramientas">
-        <button class="filter active" data-category="all" aria-pressed="true">Todas</button>
-        <button class="filter multi-edit-tab" id="multi-edit-tab" type="button" aria-pressed="false">Edición múltiple</button>
-        <button class="filter" data-category="basic" aria-pressed="false">Edición básica</button>
-        <button class="filter" data-category="advanced" aria-pressed="false">Edición avanzada</button>
-        <button class="filter" data-category="professional" aria-pressed="false">Edición profesional</button>
-      </div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
-      <div id="tool-grid" class="tool-grid"></div>
+      <div class="toolbar toolbar--search-only"><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
+      <div id="tier-hub" class="tier-hub" role="region" aria-label="Categorías principales de herramientas"></div>
+      <div id="generative-panel" class="generative-panel" hidden>
+        <div class="generative-panel-head">
+          <div>
+            <span id="generative-eyebrow" class="eyebrow">CATEGORÍA SELECCIONADA</span>
+            <h3 id="generative-title" class="generative-title"></h3>
+            <p id="generative-sub" class="generative-sub"></p>
+          </div>
+          <div class="generative-head-actions">
+            <button type="button" id="generative-aio-launch" class="primary" hidden>✎ Abrir sesión encadenada →</button>
+            <button type="button" id="generative-close" class="secondary" aria-label="Ocultar herramientas desplegadas">✕ Contraer</button>
+          </div>
+        </div>
+        <div id="tool-grid" class="tool-grid"></div>
+      </div>
       <p id="empty" class="empty" hidden>No hay herramientas que coincidan con tu búsqueda.</p>
     </section>
     <section id="desktop-tools" class="privacy construction-sector" aria-labelledby="desktop-title" aria-describedby="construction-description">
@@ -322,8 +331,8 @@
     <div class="eva-admin-dialog-inner">
       <header class="eva-admin-head">
         <div>
-          <span class="eyebrow">CONSOLA ADMINISTRATIVA · CONTROL DE FUNCIONES</span>
-          <h2 id="eva-admin-title">Habilitar / Inhabilitar Funciones</h2>
+          <span class="eyebrow">CONSOLA ADMINISTRATIVA · CONTROL GLOBAL DE EVA PDF</span>
+          <h2 id="eva-admin-title">Consola Administrativa</h2>
           <p id="eva-admin-user-meta" class="eva-admin-sub"></p>
         </div>
         <div class="eva-admin-head-actions">
@@ -332,26 +341,130 @@
         </div>
       </header>
 
-      <div class="eva-admin-controls">
-        <div class="eva-admin-stats" id="eva-admin-stats"></div>
-        <div class="eva-admin-filter-row">
-          <input type="search" id="eva-admin-search" class="eva-admin-search" placeholder="Buscar función por nombre o ID…" aria-label="Buscar función en panel administrador">
-          <div class="eva-admin-filter-pills" id="eva-admin-filters" role="group" aria-label="Filtrar por estado">
-            <button type="button" class="eva-admin-pill active" data-admin-filter="all" aria-pressed="true">Todas</button>
-            <button type="button" class="eva-admin-pill" data-admin-filter="enabled" aria-pressed="false">Habilitadas</button>
-            <button type="button" class="eva-admin-pill" data-admin-filter="development" aria-pressed="false">En desarrollo</button>
-            <button type="button" class="eva-admin-pill" data-admin-filter="maintenance" aria-pressed="false">En Mantenimiento</button>
+      <div class="eva-admin-section-tabs" role="tablist" aria-label="Secciones de administración">
+        <button type="button" id="eva-admin-tab-features" class="eva-admin-pill active" role="tab" aria-selected="true" data-admin-section="features">Funciones</button>
+        <button type="button" id="eva-admin-tab-portable" class="eva-admin-pill" role="tab" aria-selected="false" data-admin-section="portable">Actualización Portable Global</button>
+        <button type="button" id="eva-admin-tab-security" class="eva-admin-pill" role="tab" aria-selected="false" data-admin-section="security">Contraseña Admin</button>
+      </div>
+
+      <div id="eva-admin-features-view" class="eva-admin-section-pane">
+        <div class="eva-admin-controls">
+          <div class="eva-admin-stats" id="eva-admin-stats"></div>
+          <div class="eva-admin-filter-row">
+            <input type="search" id="eva-admin-search" class="eva-admin-search" placeholder="Buscar función por nombre o ID…" aria-label="Buscar función en panel administrador">
+            <div class="eva-admin-filter-pills" id="eva-admin-filters" role="group" aria-label="Filtrar por estado">
+              <button type="button" class="eva-admin-pill active" data-admin-filter="all" aria-pressed="true">Todas</button>
+              <button type="button" class="eva-admin-pill" data-admin-filter="enabled" aria-pressed="false">Habilitadas</button>
+              <button type="button" class="eva-admin-pill" data-admin-filter="development" aria-pressed="false">En desarrollo</button>
+              <button type="button" class="eva-admin-pill" data-admin-filter="maintenance" aria-pressed="false">En Mantenimiento</button>
+            </div>
           </div>
+        </div>
+
+        <div class="eva-admin-body eva-admin-list-body">
+          <div id="eva-admin-list" class="eva-admin-list"></div>
         </div>
       </div>
 
-      <div class="eva-admin-body eva-admin-list-body">
-        <div id="eva-admin-list" class="eva-admin-list"></div>
+      <div id="eva-admin-portable-view" class="eva-admin-section-pane eva-admin-body" hidden>
+        <p class="eva-admin-desc">Configura el enlace HTTPS global de descarga y manifiesto que usará EVA PDF y la suite portable al buscar actualizaciones en la nube externa.</p>
+        <div id="eva-global-portable-error" class="eva-admin-error" role="alert" hidden></div>
+        <div class="eva-admin-global-grid">
+          <label class="eva-admin-field">
+            <span>URL global de manifest.json (HTTPS en nube externa)</span>
+            <input type="url" id="eva-global-manifest-url" placeholder="https://tu-nube.ejemplo.com/eva/manifest.json">
+          </label>
+          <label class="eva-admin-field">
+            <span>Enlace directo ZIP de actualización (eva-core-win64.zip)</span>
+            <input type="url" id="eva-global-package-url" placeholder="https://drive.google.com/file/d/... o enlace R2/OneDrive/Dropbox">
+          </label>
+          <label class="eva-admin-field">
+            <span>Dominios HTTPS permitidos (opcional, separados por coma)</span>
+            <input type="text" id="eva-global-allowed-hosts" placeholder="cdn.mi-empresa.com, drive.google.com">
+          </label>
+          <div class="eva-admin-global-subgrid">
+            <label class="eva-admin-field">
+              <span>Versión para generar manifest.json (opcional)</span>
+              <input type="text" id="eva-global-manifest-ver" placeholder="Ej. 3.2.1">
+            </label>
+            <label class="eva-admin-field">
+              <span>SHA-256 de eva-core-win64.zip (opcional, 64 hex)</span>
+              <input type="text" id="eva-global-package-sha" placeholder="Opcional si ya lo calculaste">
+            </label>
+          </div>
+          <label class="eva-admin-field">
+            <span>Notas de actualización (opcional)</span>
+            <input type="text" id="eva-global-notes" placeholder="Correcciones y nuevas funciones portables">
+          </label>
+          <label class="eva-admin-check">
+            <input type="checkbox" id="eva-global-sync-portable" checked>
+            <span>Sincronizar este enlace automáticamente con <code>..\EVA PORTABLE SUITE 2\EVA-PDF\version.json</code></span>
+          </label>
+          <div class="eva-admin-global-actions">
+            <button type="button" id="eva-global-portable-save" class="primary">Guardar enlace global</button>
+            <button type="button" id="eva-global-manifest-download" class="secondary" hidden>⬇️ Descargar manifest.json</button>
+          </div>
+          <div id="eva-global-portable-status" class="eva-update-card" hidden></div>
+        </div>
+      </div>
+
+      <div id="eva-admin-security-view" class="eva-admin-section-pane eva-admin-body" hidden>
+        <p class="eva-admin-desc">Actualiza la contraseña del administrador local almacenada cifrada (PBKDF2-SHA256) únicamente en este equipo.</p>
+        <div id="eva-admin-pw-error" class="eva-admin-error" role="alert" hidden></div>
+        <div class="eva-admin-global-grid">
+          <label class="eva-admin-field">
+            <span>Contraseña actual</span>
+            <input type="password" id="eva-admin-cur-pw" autocomplete="current-password">
+          </label>
+          <label class="eva-admin-field">
+            <span>Nueva contraseña (mínimo 8 caracteres)</span>
+            <input type="password" id="eva-admin-new-pw" autocomplete="new-password">
+          </label>
+          <label class="eva-admin-field">
+            <span>Confirmar nueva contraseña</span>
+            <input type="password" id="eva-admin-new-pw2" autocomplete="new-password">
+          </label>
+          <div class="eva-admin-global-actions">
+            <button type="button" id="eva-admin-pw-save" class="primary">Actualizar contraseña</button>
+          </div>
+        </div>
       </div>
 
       <footer class="eva-admin-foot">
         <button type="button" id="eva-admin-reset-all" class="secondary">✅ Habilitar todas</button>
         <button type="button" id="eva-admin-done" class="primary">Listo</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="eva-update-dialog" class="eva-admin-dialog eva-update-dialog" aria-labelledby="eva-update-title">
+    <div class="eva-admin-dialog-inner">
+      <header class="eva-admin-head">
+        <div>
+          <span class="eyebrow">ACTUALIZACIONES · NUBE EXTERNA Y RELEASES</span>
+          <h2 id="eva-update-title">Actualizar EVA PDF Enterprise</h2>
+          <p id="eva-update-meta" class="eva-admin-sub"></p>
+        </div>
+        <button type="button" id="eva-update-close" class="icon-button" aria-label="Cerrar ventana de actualización">✕</button>
+      </header>
+      <div class="eva-admin-body">
+        <div class="eva-update-source-box">
+          <label for="eva-update-manifest-url" class="eva-update-source-label">URL HTTPS de manifest.json en nube externa (opcional; vacío usa GitHub Releases):</label>
+          <div class="eva-update-source-row">
+            <input type="url" id="eva-update-manifest-url" class="eva-admin-search" placeholder="https://tu-nube.ejemplo.com/eva/manifest.json" aria-label="URL HTTPS de manifest.json en nube externa">
+            <button type="button" id="eva-update-save-url" class="secondary">Guardar origen</button>
+          </div>
+        </div>
+        <div id="eva-update-status-box" class="eva-update-card">
+          <p id="eva-update-summary">Pulsa "Buscar actualización" para consultar si hay una versión más reciente.</p>
+          <pre id="eva-update-notes" class="eva-update-notes" hidden></pre>
+        </div>
+        <div id="eva-update-error" class="eva-admin-error" role="alert" hidden></div>
+      </div>
+      <footer class="eva-admin-foot">
+        <button type="button" id="eva-update-check-btn" class="secondary">🔍 Buscar actualización</button>
+        <button type="button" id="eva-update-stage-btn" class="secondary" hidden>⬇️ Descargar y verificar</button>
+        <button type="button" id="eva-update-apply-btn" class="primary" hidden>🔄 Reiniciar y aplicar</button>
       </footer>
     </div>
   </dialog>

@@ -915,6 +915,41 @@
 }
 
 @media (max-width: 720px) {
+  .copilot-section {
+    margin: 0.75rem auto 1.75rem;
+    padding: 0 14px;
+  }
+  .copilot-container {
+    padding: 1.1rem 0.95rem;
+    border-radius: 14px;
+  }
+  .copilot-header h2 {
+    font-size: 1.25rem;
+  }
+  .copilot-input-wrapper {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .copilot-input {
+    min-width: 0;
+    font-size: 0.9rem;
+  }
+  .copilot-dropzone {
+    padding: 0.75rem 0.85rem;
+  }
+  .copilot-drop-content {
+    flex-direction: column;
+    text-align: center;
+    gap: 6px;
+  }
+  .copilot-chips {
+    gap: 6px;
+  }
+  .copilot-chip {
+    font-size: 0.75rem;
+    padding: 0.3rem 0.65rem;
+  }
   .copilot-fab-shell {
     right: 12px;
     bottom: 12px;
@@ -946,6 +981,12 @@
   .copilot-fab-top-btn {
     width: 100%;
     text-align: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .copilot-btn-send {
+    width: 100%;
   }
 }
 

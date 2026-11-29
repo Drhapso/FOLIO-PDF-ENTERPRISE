@@ -77,14 +77,11 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.client.get("/health").json["client_build"], CLIENT_BUILD)
         response = self.client.get("/")
         self.assertIn(b"EVA PDF Enterprise", response.data)
-        self.assertIn(b'id="multi-edit-tab"', response.data)
-        self.assertIn("Edición múltiple".encode(), response.data)
-        self.assertIn(b'data-category="basic"', response.data)
-        self.assertIn("Edición básica".encode(), response.data)
-        self.assertIn(b'data-category="advanced"', response.data)
-        self.assertIn("Edición avanzada".encode(), response.data)
-        self.assertIn(b'data-category="professional"', response.data)
-        self.assertIn("Edición profesional".encode(), response.data)
+        self.assertNotIn(b'class="filters"', response.data)
+        self.assertNotIn(b'id="multi-edit-tab"', response.data)
+        self.assertIn(b'id="tier-hub"', response.data)
+        self.assertIn(b'id="generative-panel"', response.data)
+        self.assertIn(b'id="search"', response.data)
         self.assertIn(b'id="tool-tooltip"', response.data)
         self.assertNotIn(b'data-category="v2"', response.data)
         self.assertNotIn(b"Suite V2", response.data)
@@ -103,6 +100,8 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/capabilities").json["max_pages"], 0)
 
         app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        for label in ("Edición básica", "Edición avanzada", "Edición profesional", "Editor AIO (todo en uno)"):
+            self.assertIn(label, app_js)
         card_lines = [line for line in app_js.splitlines() if line.strip().startswith('{id:"')]
         self.assertGreaterEqual(len(card_lines), 60)
         for line in card_lines:
