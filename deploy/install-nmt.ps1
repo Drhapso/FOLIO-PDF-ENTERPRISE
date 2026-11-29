@@ -9,14 +9,22 @@ New-Item -ItemType Directory -Path $packDir -Force | Out-Null
 
 # 1. Instalar/verificar paquetes Python requeridos por el motor neuronal CTranslate2 + SentencePiece + BPE
 $venvPython = Join-Path $root ".venv\Scripts\python.exe"
-$pythonCmd = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { "python" }
-Write-Host "Verificando runtime Python NMT ($pythonCmd)..."
-& $pythonCmd -c "import ctranslate2, sentencepiece, subword_nmt, sacremoses" 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Instalando dependencias de traduccion neuronal offline (ctranslate2, sentencepiece, subword-nmt, sacremoses)..."
-    & $pythonCmd -m pip install "ctranslate2>=4.6,<5" "sentencepiece>=0.2,<1" "subword-nmt>=0.3.8,<1" "sacremoses>=0.1.1,<1"
+$portableExe = Join-Path $root "EVA-PDF.exe"
+$isPortableRuntime = (Test-Path -LiteralPath $portableExe -PathType Leaf) -and -not (Test-Path -LiteralPath $venvPython -PathType Leaf)
+$pythonCmd = if (Test-Path -LiteralPath $venvPython -PathType Leaf) { $venvPython } else { "python" }
+
+if ($isPortableRuntime) {
+    Write-Host "Modo Portable detectado (runtime CTranslate2/SentencePiece embebido en EVA-PDF.exe)." -ForegroundColor Cyan
+}
+else {
+    Write-Host "Verificando runtime Python NMT ($pythonCmd)..."
+    & $pythonCmd -c "import ctranslate2, sentencepiece, subword_nmt, sacremoses" 2>$null
     if ($LASTEXITCODE -ne 0) {
-        throw "Error instalando dependencias Python para NMT offline."
+        Write-Host "Instalando dependencias de traduccion neuronal offline (ctranslate2, sentencepiece, subword-nmt, sacremoses)..."
+        & $pythonCmd -m pip install "ctranslate2>=4.6,<5" "sentencepiece>=0.2,<1" "subword-nmt>=0.3.8,<1" "sacremoses>=0.1.1,<1"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Error instalando dependencias Python para NMT offline."
+        }
     }
 }
 
@@ -161,11 +169,13 @@ $manifestJson = $manifestObj | ConvertTo-Json -Depth 6
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $packDir "manifest.json"), $manifestJson, $utf8NoBom)
 
-Push-Location $root
-try {
-    & $pythonCmd -c "from pathlib import Path; from settings import load_settings; from engines.addons import addons_status; st = addons_status(load_settings(Path('.')), Path('.')); ready = [l['code'] for l in st['nmt_languages'] if l['nmt_ready']]; print('Estado NMT:', {'nmt_offline': st['nmt_offline'], 'direct_pairs': len(st['nmt_pairs']), 'reachable_pairs': len(st['nmt_reachable_pairs']), 'idiomas_listos': ready})"
-}
-finally {
-    Pop-Location
+if (-not $isPortableRuntime) {
+    Push-Location $root
+    try {
+        & $pythonCmd -c "from pathlib import Path; from settings import load_settings; from engines.addons import addons_status; st = addons_status(load_settings(Path('.')), Path('.')); ready = [l['code'] for l in st['nmt_languages'] if l['nmt_ready']]; print('Estado NMT:', {'nmt_offline': st['nmt_offline'], 'direct_pairs': len(st['nmt_pairs']), 'reachable_pairs': len(st['nmt_reachable_pairs']), 'idiomas_listos': ready})"
+    }
+    finally {
+        Pop-Location
+    }
 }
 Write-Host "Traductor neuronal offline listo en addons\pack-nmt ($($installedPairs.Count) pares directos)."

@@ -144,6 +144,14 @@ function Sync-PortableApp([string]$TargetVer) {
                 $null = robocopy $srcDir $dstDir /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
             }
         }
+        $pDeployDir = Join-Path $PortableApp "deploy"
+        New-Item -ItemType Directory -Path $pDeployDir -Force | Out-Null
+        foreach ($relScript in @("deploy\install-nmt.ps1", "deploy\install-ocr.ps1")) {
+            $srcScript = Join-Path $RepoRoot $relScript
+            if (Test-Path -LiteralPath $srcScript) {
+                Copy-Item -LiteralPath $srcScript -Destination (Join-Path $PortableApp $relScript) -Force
+            }
+        }
     }
 
     foreach ($cleanRel in @("runtime", "instance", "config\site_config.json")) {

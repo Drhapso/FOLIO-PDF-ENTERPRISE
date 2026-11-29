@@ -29,6 +29,7 @@ for language in ("spa", "eng"):
     datas.append((str(root / "models" / f"{language}.traineddata"), "models"))
 for path in (
     "version.json", "config/site_config.example.json", "desktop/EVA-Desktop.ps1",
+    "deploy/install-nmt.ps1", "deploy/install-ocr.ps1", "Instalar Idiomas EVA.bat",
     "README.md", "CHANGELOG.md", "requirements.txt", "docs",
 ):
     source = root / path

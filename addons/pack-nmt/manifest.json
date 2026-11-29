@@ -1,22 +1,335 @@
 {
-  "id": "pack-nmt",
-  "name": "EVA Neural MT Offline Pack (ES<->EN)",
-  "version": "1.0.0",
-  "engine": "ctranslate2",
-  "capabilities": ["ctranslate2", "nmt_offline", "translate_layout", "es_en", "en_es"],
-  "pairs": ["en_es", "es_en"],
-  "models": {
-    "en_es": {
-      "source_lang": "en",
-      "target_lang": "es",
-      "tokenizer": "sentencepiece.model",
-      "model_bin": "en_es/model/model.bin"
-    },
-    "es_en": {
-      "source_lang": "es",
-      "target_lang": "en",
-      "tokenizer": "bpe.model",
-      "model_bin": "es_en/model/model.bin"
-    }
-  }
+    "id":  "pack-nmt",
+    "name":  "EVA Neural MT Offline Pack (20 Idiomas)",
+    "version":  "2.0.0",
+    "engine":  "ctranslate2",
+    "capabilities":  [
+                         "ctranslate2",
+                         "nmt_offline",
+                         "translate_layout",
+                         "ar_en",
+                         "de_en",
+                         "el_en",
+                         "en_ar",
+                         "en_de",
+                         "en_el",
+                         "en_es",
+                         "en_fr",
+                         "en_hi",
+                         "en_id",
+                         "en_it",
+                         "en_ja",
+                         "en_ko",
+                         "en_nl",
+                         "en_pl",
+                         "en_pt",
+                         "en_ru",
+                         "en_sv",
+                         "en_tr",
+                         "en_uk",
+                         "en_vi",
+                         "en_zh",
+                         "es_en",
+                         "es_pt",
+                         "fr_en",
+                         "hi_en",
+                         "id_en",
+                         "it_en",
+                         "ja_en",
+                         "ko_en",
+                         "nl_en",
+                         "pl_en",
+                         "pt_en",
+                         "pt_es",
+                         "ru_en",
+                         "sv_en",
+                         "tr_en",
+                         "uk_en",
+                         "vi_en",
+                         "zh_en"
+                     ],
+    "pairs":  [
+                  "ar_en",
+                  "de_en",
+                  "el_en",
+                  "en_ar",
+                  "en_de",
+                  "en_el",
+                  "en_es",
+                  "en_fr",
+                  "en_hi",
+                  "en_id",
+                  "en_it",
+                  "en_ja",
+                  "en_ko",
+                  "en_nl",
+                  "en_pl",
+                  "en_pt",
+                  "en_ru",
+                  "en_sv",
+                  "en_tr",
+                  "en_uk",
+                  "en_vi",
+                  "en_zh",
+                  "es_en",
+                  "es_pt",
+                  "fr_en",
+                  "hi_en",
+                  "id_en",
+                  "it_en",
+                  "ja_en",
+                  "ko_en",
+                  "nl_en",
+                  "pl_en",
+                  "pt_en",
+                  "pt_es",
+                  "ru_en",
+                  "sv_en",
+                  "tr_en",
+                  "uk_en",
+                  "vi_en",
+                  "zh_en"
+              ],
+    "models":  {
+                   "ar_en":  {
+                                 "source_lang":  "ar",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "ar_en/model/model.bin"
+                             },
+                   "de_en":  {
+                                 "source_lang":  "de",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "de_en/model/model.bin"
+                             },
+                   "el_en":  {
+                                 "source_lang":  "el",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "el_en/model/model.bin"
+                             },
+                   "en_ar":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "ar",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_ar/model/model.bin"
+                             },
+                   "en_de":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "de",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_de/model/model.bin"
+                             },
+                   "en_el":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "el",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_el/model/model.bin"
+                             },
+                   "en_es":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "es",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_es/model/model.bin"
+                             },
+                   "en_fr":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "fr",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_fr/model/model.bin"
+                             },
+                   "en_hi":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "hi",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_hi/model/model.bin"
+                             },
+                   "en_id":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "id",
+                                 "tokenizer":  "bpe.model",
+                                 "model_bin":  "en_id/model/model.bin"
+                             },
+                   "en_it":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "it",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_it/model/model.bin"
+                             },
+                   "en_ja":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "ja",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_ja/model/model.bin"
+                             },
+                   "en_ko":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "ko",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_ko/model/model.bin"
+                             },
+                   "en_nl":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "nl",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_nl/model/model.bin"
+                             },
+                   "en_pl":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "pl",
+                                 "tokenizer":  "bpe.model",
+                                 "model_bin":  "en_pl/model/model.bin"
+                             },
+                   "en_pt":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "pt",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_pt/model/model.bin"
+                             },
+                   "en_ru":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "ru",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_ru/model/model.bin"
+                             },
+                   "en_sv":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "sv",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_sv/model/model.bin"
+                             },
+                   "en_tr":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "tr",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_tr/model/model.bin"
+                             },
+                   "en_uk":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "uk",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_uk/model/model.bin"
+                             },
+                   "en_vi":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "vi",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_vi/model/model.bin"
+                             },
+                   "en_zh":  {
+                                 "source_lang":  "en",
+                                 "target_lang":  "zh",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "en_zh/model/model.bin"
+                             },
+                   "es_en":  {
+                                 "source_lang":  "es",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "bpe.model",
+                                 "model_bin":  "es_en/model/model.bin"
+                             },
+                   "es_pt":  {
+                                 "source_lang":  "es",
+                                 "target_lang":  "pt",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "es_pt/model/model.bin"
+                             },
+                   "fr_en":  {
+                                 "source_lang":  "fr",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "fr_en/model/model.bin"
+                             },
+                   "hi_en":  {
+                                 "source_lang":  "hi",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "hi_en/model/model.bin"
+                             },
+                   "id_en":  {
+                                 "source_lang":  "id",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "bpe.model",
+                                 "model_bin":  "id_en/model/model.bin"
+                             },
+                   "it_en":  {
+                                 "source_lang":  "it",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "it_en/model/model.bin"
+                             },
+                   "ja_en":  {
+                                 "source_lang":  "ja",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "ja_en/model/model.bin"
+                             },
+                   "ko_en":  {
+                                 "source_lang":  "ko",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "ko_en/model/model.bin"
+                             },
+                   "nl_en":  {
+                                 "source_lang":  "nl",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "nl_en/model/model.bin"
+                             },
+                   "pl_en":  {
+                                 "source_lang":  "pl",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "pl_en/model/model.bin"
+                             },
+                   "pt_en":  {
+                                 "source_lang":  "pt",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "pt_en/model/model.bin"
+                             },
+                   "pt_es":  {
+                                 "source_lang":  "pt",
+                                 "target_lang":  "es",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "pt_es/model/model.bin"
+                             },
+                   "ru_en":  {
+                                 "source_lang":  "ru",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "ru_en/model/model.bin"
+                             },
+                   "sv_en":  {
+                                 "source_lang":  "sv",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "sv_en/model/model.bin"
+                             },
+                   "tr_en":  {
+                                 "source_lang":  "tr",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "tr_en/model/model.bin"
+                             },
+                   "uk_en":  {
+                                 "source_lang":  "uk",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "bpe.model",
+                                 "model_bin":  "uk_en/model/model.bin"
+                             },
+                   "vi_en":  {
+                                 "source_lang":  "vi",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "vi_en/model/model.bin"
+                             },
+                   "zh_en":  {
+                                 "source_lang":  "zh",
+                                 "target_lang":  "en",
+                                 "tokenizer":  "sentencepiece.model",
+                                 "model_bin":  "zh_en/model/model.bin"
+                             }
+               }
 }

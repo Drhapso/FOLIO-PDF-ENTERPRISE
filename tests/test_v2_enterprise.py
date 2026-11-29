@@ -535,7 +535,8 @@ class V2EnterpriseTests(unittest.TestCase):
         st = addons_status(cfg, ROOT)
         self.assertTrue(st["ctranslate2"])
         self.assertTrue(st["nmt_offline"])
-        self.assertEqual(sorted(st["nmt_pairs"]), ["en_es", "es_en"])
+        self.assertIn("en_es", st["nmt_pairs"])
+        self.assertIn("es_en", st["nmt_pairs"])
 
         with tempfile.TemporaryDirectory(prefix="folio-nmt-test-") as td:
             work = Path(td)
