@@ -1,0 +1,55 @@
+================================================================================
+GUIA DE EJECUCION POR PRIMERA VEZ LOCALMENTE - EVA PDF ENTERPRISE
+================================================================================
+
+Sigue estos pasos desde una terminal PowerShell ubicada en la raiz del
+repositorio clonado (FOLIO-PDF-ENTERPRISE).
+
+--------------------------------------------------------------------------------
+1. PREPARACION UNICA (PRIMERA VEZ EN EL EQUIPO)
+--------------------------------------------------------------------------------
+
+# 1. Crear el entorno virtual .venv (Python 3.13 / 3.14 x64)
+python -m venv .venv
+
+# 2. Actualizar pip e instalar las dependencias
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 3. Instalar el perfil de configuracion productivo (ignorado por Git)
+Copy-Item .\config\production_queue.json .\config\site_config.json -Force
+
+# 4. Instalar modelos locales OCR (Tesseract spa/eng) y traductor neuronal NMT (ES<->EN)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\install-ocr.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\install-nmt.ps1
+
+# 5. (Opcional) Crear cuenta administradora local en este equipo
+.\.venv\Scripts\python.exe -m feature_flags --username admin
+
+# 6. (Opcional) Calibrar los motores segun el hardware de tu equipo
+.\.venv\Scripts\python.exe .\server.py --calibrate
+
+NOTA SOBRE OFFICE A PDF:
+- En modo codigo fuente, si deseas convertir Office -> PDF, instala LibreOffice
+  en Windows (C:\Program Files\LibreOffice\program\soffice.com) o utiliza MS Office COM.
+- La suite portable separada (..\EVA PORTABLE SUITE 2) ya incluye libreoffice-mini
+  y no requiere instalacion externa.
+
+--------------------------------------------------------------------------------
+2. INICIAR EL SERVIDOR LOCALMENTE O EN RED (LAN)
+--------------------------------------------------------------------------------
+OPCION A: Con doble clic (Atajos incluidos en la raiz)
+- Solo este equipo:    "servidor local.bat"      (127.0.0.1:8090)
+- Red local y movil:   "servidor para LAN.bat"   (0.0.0.0:8090)
+
+OPCION B: Desde PowerShell
+- Solo local:  powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\run-lan.ps1 -LocalOnly
+- Red LAN:     powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\run-lan.ps1
+
+--------------------------------------------------------------------------------
+3. ABRIR EN EL NAVEGADOR
+--------------------------------------------------------------------------------
+- Aplicacion principal (4 tarjetas):  http://127.0.0.1:8090/
+- Editor visual Acrobat:              http://127.0.0.1:8090/editor
+- Estudios especializados:            /canvas  |  /pipeline  |  /vault
+- Estado de salud (JSON):             http://127.0.0.1:8090/health

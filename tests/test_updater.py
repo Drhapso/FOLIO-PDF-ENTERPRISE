@@ -239,3 +239,32 @@ class UpdaterTests(unittest.TestCase):
             fc_in = detect_falcon_center_lan("172.23.174.50:8090")
         self.assertTrue(fc_in["available"])
         self.assertEqual(fc_in["url"], "http://172.23.174.11:8000/")
+
+    def test_release_manifest_reuse_zip(self):
+        import subprocess, sys
+
+        payload = self.root / "payload"
+        out = self.root / "out"
+        payload.mkdir()
+        (payload / "app.txt").write_text("v3.2.2", encoding="utf-8")
+
+        rc1 = subprocess.run(
+            [sys.executable, "deploy/release_manifest.py", "--payload-dir", str(payload), "--output-dir", str(out), "--version", "3.2.2"],
+            check=True,
+        )
+        self.assertEqual(rc1.returncode, 0)
+        sha1 = json.loads((out / "manifest.json").read_text(encoding="utf-8"))["assets"]["core"]["sha256"]
+
+        rc2 = subprocess.run(
+            [
+                sys.executable, "deploy/release_manifest.py",
+                "--reuse-zip", "--output-dir", str(out), "--version", "3.2.2",
+                "--package-url", "https://www.mediafire.com/file/test123/eva-core-win64.zip/file",
+            ],
+            check=True,
+        )
+        self.assertEqual(rc2.returncode, 0)
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["assets"]["core"]["sha256"], sha1)
+        self.assertEqual(manifest["distribution"], "external_cloud")
+        self.assertEqual(manifest["assets"]["core"]["url"], "https://www.mediafire.com/file/test123/eva-core-win64.zip/file")

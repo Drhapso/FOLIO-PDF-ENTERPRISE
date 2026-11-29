@@ -1,5 +1,23 @@
 # Cambios
 
+## 2026-11-29 - v3.2.1 · Interfaz generativa en 4 tarjetas, iconos técnicos en paleta oscura, suite portable separada y auto-actualización por nube externa
+
+- **Rediseño limpio de portada e iconos técnicos (`templates/index.html`, `static/icons.js`, `static/app.js`, `static/palette.css`, `static/copilot.css`):**
+  - Interfaz principal simplificada a **4 tarjetas interactivas** (**Edición básica**, **Edición avanzada**, **Edición profesional** y **Editor AIO (todo en uno)**) con despliegue generativo inline (`#generative-panel`) sin modales y sin barra superior de pestañas.
+  - Renombrado completo de *Edición múltiple* a **Editor AIO (todo en uno)**.
+  - Nueva biblioteca vectorial técnica (`static/icons.js`, retícula `20x20`) reemplazando todas las chispas/estrellas tipo IA y emojis del sistema, usando exclusivamente la paleta hexadecimal del tema oscuro.
+  - Diseño responsivo móvil revisado en cabecera, buscador, tarjetas, modales y Asistente Local flotante.
+- **Suite portable aislada y limpieza del repositorio (`..\EVA PORTABLE SUITE 2`, `FUERA DE GITHUB/`, `.gitignore`):**
+  - Suite autónoma compilada con **LibreOffice Headless Mini** movida fuera del árbol de Git (`..\EVA PORTABLE SUITE 2`), sin botón `eva-admin-btn`, lista para distribución por nube externa.
+  - Reorganización de la raíz del repositorio moviendo compilaciones previas, `.zip` de releases, multimedia sin uso y notas internas a `FUERA DE GITHUB/` (excluida en `.gitignore`), y ordenamiento de guías dentro de `docs/`.
+- **Auto-actualización segura y publicador automático (`updater.py`, `deploy/release_manifest.py`, `deploy/publicar-release.ps1`):**
+  - Soporte híbrido para consultar `manifest.json` desde GitHub Releases o nube externa HTTPS y descargar `eva-core-win64.zip` desde **MediaFire** (`/file/.../file` con resolución automática `#downloadButton` → `download*.mediafire.com`), Google Drive, Dropbox, R2 o S3, con validación SSRF, coincidencia de subdominios, SHA-256 y firma Ed25519 opcional.
+  - Asistente `deploy/publicar-release.ps1` (y acceso `Publicar Actualizacion EVA.bat`, más hook opcional `-InstallGitHook`) que compila selectivamente, empaqueta en `FUERA DE GITHUB\releases\`, pide el enlace nuevo y regenera `manifest.json` al instante (`--reuse-zip`).
+- **Seguridad LAN de Falcon Center y Admin local (`feature_flags.py`, `server.py`):**
+  - Guardia interna `detect_falcon_center_lan` (`/api/system/falcon-center`) que bloquea el botón **Ir a Falcon Center** fuera de la subred LAN original `172.23.174.x`.
+  - Cuentas de administrador locales cifradas con `PBKDF2-SHA256` en `instance/platform.sqlite3` (`settings`), cambio de contraseña y sección **Actualización Portable Global** dentro de la consola Admin.
+- **Motor `pdf_to_docx` endurecido (`office_export.py`, `engines/eva_office_model.py`, `engines/scan_office_bridge.py`):** mejoras de estabilidad, aislamiento y flujo en conversión PDF a Word.
+
 ## 2026-11-21 - Corrección de cuellos de botella en cola, cálculo de slots de memoria y timeout de conversión Word/Office
 
 - **Descongestión de cola y piso de memoria dinámica (`performance.py`):** Corrección en el cálculo de `tune()` para garantizar que en sistemas de 64 bits con al menos 4 GB de RAM, `budget` no colapse por debajo de 2048 MB debido a fluctuaciones transitorias de RAM libre en Windows. `max_parallel_jobs` ya no se colapsa artificialmente a 1 slot ni estrangula `max_heavy_jobs`.

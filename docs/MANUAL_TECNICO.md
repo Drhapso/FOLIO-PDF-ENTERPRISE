@@ -23,25 +23,21 @@ anterior `instance/export-counter.sqlite3`; su archivo existente se conserva
 sin modificaciones. El navegador puede agregar `(1)`, `(2)`, etc., cuando ya
 existe una descarga con el mismo nombre en el equipo.
 
-## Cola de produccion y limites efectivos (2026-10-20)
+## Cola de produccion y limites efectivos (actualizado V3.2+)
 
 El perfil de produccion `config/production_queue.json`, instalado como
 `config/site_config.json`, conserva 1024 MiB (1 GiB) por archivo y por envio
 conjunto, y 2048 MiB por resultado. No es 1 GiB por cada archivo de un lote.
-Hasta 3 MB conjuntos es un rango
-recomendado inicial, no una garantia de tiempo. Desde 10 MB, o en OCR,
-conversiones y rasterizacion, el trabajo entra en la clase pesada.
+Hasta 3 MB conjuntos es un rango recomendado inicial, no una garantia de tiempo.
+Desde 10 MB, o en OCR, conversiones y rasterizacion, el trabajo entra en la clase pesada.
 La complejidad, las imagenes, las paginas y las fuentes tambien afectan el coste.
 
-- Hasta cinco motores, reducidos automaticamente por CPU, RAM y calibracion.
-- Hasta dos trabajos pesados; si solo hay un motor, se permite uno pesado.
-  Los pesados no aumentan el presupuesto de RAM de cada proceso.
-- Hasta doce solicitudes en espera y 2048 MiB conjuntos de cuerpos en cola.
+- Hasta cinco motores (`max_parallel_jobs: 5`), reducidos automaticamente por CPU, RAM y calibracion.
+- Hasta tres trabajos pesados simultaneos (`max_heavy_jobs: 3`; reducido si hay menos slots).
+  Los pesados disponen de un techo de hasta `4096 MiB` en el `ProcessTree` (Windows Job Object).
+- Hasta 16 solicitudes en espera (`max_queued_jobs: 16`) y 2048 MiB conjuntos de cuerpos en cola.
   El presupuesto agregado de entrada activa es 1026 MiB (incluye multipart).
-  Una carga proxima a 1 GiB puede ocupar casi todo ese presupuesto y esperar
-  a que otros trabajos liberen capacidad. La cola tiene tambien un limite de
-  bytes: doce plazas no garantizan admitir doce archivos grandes.
-- Espera maxima de 45 s; motor hasta 120 s despues de la admision.
+- Espera maxima de 120 s en cola (`queue_wait_seconds: 120`) y timeout de motor de `120 s` base (`180 s` en perfil productivo).
 - FIFO entre trabajos que caben; una tarea ligera puede adelantar una pesada
   bloqueada por su cupo o presupuesto. No se promete un tiempo estimado exacto.
 - Cola llena: HTTP 429; espera agotada o fallo de limpieza: HTTP 503.
@@ -76,22 +72,18 @@ cantidad exigida por cada herramienta en las demas. No se certifica completar
 La cola usa un proceso servidor; no iniciar varias instancias compartiendo
 `runtime`. Se reservan hilos HTTP para consultas de estado y cancelacion.
 
-## Directorio activo y servidor principal
+## Directorio activo, portable y actualizaciones
 
-- Desarrollo: `D:\PROYECTOS IA INDEPENDIENTES\FOLIO PDF\FOLIO PDF ENTERPRISE`.
-- Servidor principal: `G:\PROYECTOS IA INDEPENDIENTES\FOLIO PDF\FOLIO PDF ENTERPRISE`.
-- Acceso LAN: `http://172.23.174.11:8090`.
-- La entrada `Folio` del gestor `servidores-proyectos.json` y la tarea
-  `Folio-PDF-LAN` deben apuntar a la carpeta Enterprise. Mantener el puerto 8090
-  y las entradas de los demas servicios sin cambios.
-- Los recursos y motores se resuelven desde esta carpeta; no iniciar la copia
-  anterior al mismo tiempo en el puerto de produccion.
+- Repositorio fuente liviano: `FOLIO-PDF-ENTERPRISE` (acceso LAN en puerto `8090`; portable cambia a `8095` si `8090` esta ocupado).
+- Artefactos no versionados en GitHub: carpeta local `FUERA DE GITHUB\` (releases `.zip`, compilaciones previas, notas internas y multimedia suelta).
+- Suite portable autonoma con LibreOffice Headless Mini: carpeta externa hermana `..\EVA PORTABLE SUITE 2`.
+- Configuracion de actualizacion segura (`updater.py`): soporta GitHub Releases (`manifest.json` + `SHA256SUMS.txt`), enlaces en nube externa HTTPS (MediaFire `/file/.../file`, Google Drive, Dropbox, R2/S3), consola Admin local PBKDF2-SHA256 en `instance/platform.sqlite3` y bloqueo LAN automatico del acceso Falcon Center fuera de `172.23.174.x`.
 
 ### Vista de edicion en memoria
 
 La opcion `editor_live_preview: true` del perfil de produccion permite generar la vista posterior al guardado usando
 el documento abierto, sin reabrir el PDF de salida. Solo se solicita al entrar
-al editor desde Edicion multiple (`multi=1`). Por defecto base esta desactivada;
+al editor desde **Editor AIO (todo en uno)** (`multi=1`). Por defecto base esta desactivada;
 el perfil de produccion la activa. `FOLIO_TEST_LIVE_PREVIEW` permite sustituir
 ese valor en instancias de prueba.
 El guardado completo, la compresion, el aislamiento y la limpieza de temporales
@@ -728,9 +720,8 @@ finalizar o cancelar. Respeta la preferencia de movimiento reducido. El recurso
 publicado se sirve desde `static/loadinggif.mp4`; si se reemplaza el original,
 actualizar tambien esta copia. Un fallo del video no interrumpe el procesamiento.
 
-Los tres servicios (EVA PDF Enterprise, HelpDesk y Falcon) disponen de eventos rotativos,
-scripts de reinicio manual y supervisor con reintentos limitados ante fallos de
-memoria, limpieza y E/S. Consulte [RECUPERACION_SERVICIOS.md](../RECUPERACION_SERVICIOS.md)
+Los servicios disponen de eventos rotativos, scripts de reinicio manual y supervisor
+con reintentos limitados ante fallos de memoria, limpieza y E/S. Consulte [RECUPERACION_SERVICIOS.md](RECUPERACION_SERVICIOS.md)
 para los comandos, ubicaciones de logs, limites y advertencias de interrupcion.
 Los limites de carga y la cola EVA PDF Enterprise se conservan sin cambios.
 

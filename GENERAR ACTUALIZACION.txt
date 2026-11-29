@@ -1,5 +1,0 @@
-.\.venv\Scripts\python.exe .\deploy\release_manifest.py `
-  --payload-dir "..\EVA PORTABLE SUITE 2\EVA-PDF" `
-  --output-dir release-artifacts `
-  --version 3.2.1 `
-  --package-url "https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file"

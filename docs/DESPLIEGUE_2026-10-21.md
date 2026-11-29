@@ -1,4 +1,6 @@
-# Despliegue del editor y reconstruccion local de escaneos
+# Despliegue del editor y reconstruccion local de escaneos (Archivo histórico `2026-10-21`)
+
+> **Nota histórica:** Este documento conserva la bitácora original del despliegue inicial del `2026-10-21` (`build 2026-10-21-scan-local-1`). Para consultar la arquitectura, límites, versión portable (`v3.2+`) y procedimiento vigente, revisa [README.md](../README.md), [DISTRIBUCION_OFFLINE.md](DISTRIBUCION_OFFLINE.md) y [CHANGELOG.md](../CHANGELOG.md).
 
 ## Version publicada
 

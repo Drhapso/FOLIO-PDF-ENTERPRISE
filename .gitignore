@@ -15,7 +15,9 @@ build/
 dist/
 dist-release/
 release-artifacts/
+FUERA DE GITHUB/
 EVA PORTABLE SUITE*/
+.kilo/
 wheelhouse/
 deploy/release.local.json
 MUESTRAS/
