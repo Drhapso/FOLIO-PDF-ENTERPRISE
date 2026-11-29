@@ -31,6 +31,8 @@ CLOUD_PROVIDER_SUFFIXES = (
     "drive.usercontent.google.com",
     "www.dropbox.com",
     "dl.dropboxusercontent.com",
+    "mediafire.com",
+    ".mediafire.com",
     ".sharepoint.com",
     ".1drv.com",
     "1drv.ms",
@@ -168,10 +170,11 @@ def validate_update_url(
     if parsed.scheme != "https" or not host or _is_private_or_local_ip_host(host):
         raise UpdateError(f"Origen de actualización no autorizado: {url!r}")
 
-    normalized_extra = {str(h or "").strip().lower() for h in extra_hosts if str(h or "").strip()}
+    normalized_extra = {str(h or "").strip().lower().lstrip(".") for h in extra_hosts if str(h or "").strip()}
     if allow_public_https:
         return clean
-    if host in GITHUB_UPDATE_HOSTS or host in normalized_extra or _host_matches_cloud_suffix(host):
+    matches_extra = any(host == ex or host.endswith("." + ex) for ex in normalized_extra)
+    if host in GITHUB_UPDATE_HOSTS or matches_extra or _host_matches_cloud_suffix(host):
         return clean
     raise UpdateError(f"Origen de actualización no autorizado: {url!r}")
 
@@ -576,6 +579,92 @@ def _safe_extract_member_check(archive: zipfile.ZipFile) -> None:
             raise UpdateError(f"Ruta insegura dentro del paquete de actualización: {info.filename}")
 
 
+def _extract_mediafire_direct_link(html_text: str) -> str:
+    m = re.search(
+        r'<a[^>]*id="downloadButton"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*id="downloadButton"',
+        html_text or "",
+        re.IGNORECASE,
+    )
+    if not m:
+        return ""
+    candidate = next((g for g in m.groups() if g), "").strip()
+    if not candidate:
+        return ""
+    host = (urlsplit(candidate).hostname or "").lower()
+    if urlsplit(candidate).scheme == "https" and (host == "mediafire.com" or host.endswith(".mediafire.com")):
+        return candidate
+    return ""
+
+
+def _stream_package_download(
+    url: str,
+    tmp_path: Path,
+    *,
+    timeout: int,
+    extra_hosts: Iterable[str],
+    allow_public: bool,
+    allow_mediafire_html: bool = True,
+) -> tuple[str, int]:
+    req = urllib.request.Request(url, headers={"User-Agent": "EVA-PDF-Updater/1.1"})
+    digest = hashlib.sha256()
+    total = 0
+    is_mediafire_host = (urlsplit(url).hostname or "").lower() in ("mediafire.com", "www.mediafire.com")
+    html_buf: list[bytes] = []
+    html_len = 0
+    resolved_direct_url = ""
+
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if resp.geturl():
+            validate_update_url(resp.geturl(), extra_hosts=extra_hosts, allow_public_https=allow_public)
+        with tmp_path.open("wb") as handle:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                if total == 0:
+                    head_probe = chunk[:64].lstrip().lower()
+                    if head_probe.startswith((b"<!doctype html", b"<html")):
+                        if allow_mediafire_html and is_mediafire_host:
+                            html_buf.append(chunk)
+                            html_len += len(chunk)
+                            while html_len < MAX_MANIFEST_BYTES:
+                                more = resp.read(256 * 1024)
+                                if not more:
+                                    break
+                                html_buf.append(more)
+                                html_len += len(more)
+                            resolved_direct_url = _extract_mediafire_direct_link(
+                                b"".join(html_buf).decode("utf-8", "ignore")
+                            )
+                            break
+                        raise UpdateError(
+                            "La nube externa devolvió HTML en lugar del paquete ZIP "
+                            "(verifica que el enlace sea público y de descarga directa)."
+                        )
+                total += len(chunk)
+                if total > MAX_PACKAGE_BYTES:
+                    raise UpdateError("El paquete supera el límite máximo permitido (1.5 GB).")
+                digest.update(chunk)
+                handle.write(chunk)
+
+    if resolved_direct_url:
+        tmp_path.unlink(missing_ok=True)
+        validate_update_url(resolved_direct_url, extra_hosts=extra_hosts, allow_public_https=allow_public)
+        return _stream_package_download(
+            resolved_direct_url,
+            tmp_path,
+            timeout=timeout,
+            extra_hosts=extra_hosts,
+            allow_public=allow_public,
+            allow_mediafire_html=False,
+        )
+    if html_buf:
+        raise UpdateError(
+            "La página de MediaFire no entregó un enlace de descarga directa del archivo ZIP."
+        )
+    return digest.hexdigest().lower(), total
+
+
 def stage_update(root: Path, check_result: dict[str, Any] | None = None, *, timeout: int = 120) -> dict[str, Any]:
     """Descarga y verifica en runtime/update-staging el paquete ZIP desde la nube externa o GitHub."""
     local_info = load_local_version(root)
@@ -598,35 +687,20 @@ def stage_update(root: Path, check_result: dict[str, Any] | None = None, *, time
     pkg_path = stage_root / f"eva-core-{info['latest_version']}.zip"
     tmp_path = stage_root / f"eva-core-{info['latest_version']}.part"
 
-    req = urllib.request.Request(url, headers={"User-Agent": "EVA-PDF-Updater/1.1"})
-    digest = hashlib.sha256()
-    total = 0
-    head_bytes = b""
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp, tmp_path.open("wb") as handle:
-            if resp.geturl():
-                validate_update_url(resp.geturl(), extra_hosts=extra_hosts, allow_public_https=allow_public)
-            while True:
-                chunk = resp.read(1024 * 1024)
-                if not chunk:
-                    break
-                if not head_bytes:
-                    head_bytes = chunk[:64].lstrip().lower()
-                    if head_bytes.startswith((b"<!doctype html", b"<html")):
-                        raise UpdateError("La nube externa devolvió HTML en lugar del paquete ZIP (verifica que el enlace sea público y de descarga directa).")
-                total += len(chunk)
-                if total > MAX_PACKAGE_BYTES:
-                    raise UpdateError("El paquete supera el límite máximo permitido (1.5 GB).")
-                digest.update(chunk)
-                handle.write(chunk)
+        actual_sha, total = _stream_package_download(
+            url,
+            tmp_path,
+            timeout=timeout,
+            extra_hosts=extra_hosts,
+            allow_public=allow_public,
+        )
     except UpdateError:
         tmp_path.unlink(missing_ok=True)
         raise
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
         tmp_path.unlink(missing_ok=True)
         raise UpdateError(f"Fallo descargando la actualización: {exc}") from exc
-
-    actual_sha = digest.hexdigest().lower()
     if actual_sha != expected_sha:
         tmp_path.unlink(missing_ok=True)
         raise UpdateError("La verificación SHA-256 falló: el paquete descargado no coincide con el manifiesto.")

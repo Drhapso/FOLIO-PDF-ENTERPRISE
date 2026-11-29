@@ -53,6 +53,8 @@ class UpdaterTests(unittest.TestCase):
             "https://www.dropbox.com/s/xyz/eva-core-win64.zip?dl=1",
         )
         validate_update_url("https://pub-12345.r2.dev/eva/manifest.json", allow_public_https=True)
+        validate_update_url("https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file")
+        validate_update_url("https://sub.mi-empresa.example/eva.zip", extra_hosts=["mi-empresa.example"])
         with self.assertRaises(UpdateError):
             validate_update_url("https://127.0.0.1/manifest.json", allow_public_https=True)
         with self.assertRaises(UpdateError):
@@ -131,6 +133,17 @@ class UpdaterTests(unittest.TestCase):
             staged = stage_update(self.root, check_res)
         self.assertEqual(staged["version"], "3.3.0")
         self.assertEqual(staged["sha256"], sha)
+
+        # Resolución automática de página HTML MediaFire hacia download*.mediafire.com
+        mf_html = b'<!DOCTYPE html><html><body><a id="downloadButton" href="https://download1476.mediafire.com/abc/eva-core-win64.zip">Download</a></body></html>'
+        mf_check = {
+            **check_res,
+            "latest_version": "3.3.1",
+            "asset_url": "https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file",
+        }
+        with patch("urllib.request.urlopen", side_effect=[_FakeResp(mf_html), _FakeResp(pkg_bytes)]):
+            mf_staged = stage_update(self.root, mf_check)
+        self.assertEqual(mf_staged["sha256"], sha)
 
         apply_staged_archive_to_dir(Path(staged["package_path"]), self.root, "3.3.0")
         self.assertEqual((self.root / "templates" / "index.html").read_text(encoding="utf-8"), "<html>v3.3.0</html>")

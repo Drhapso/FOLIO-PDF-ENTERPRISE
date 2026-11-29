@@ -3,7 +3,7 @@
   "channel": "stable",
   "update_source": "github",
   "manifest_url": "",
-  "portable_package_url": "https://www.mediafire.com/folder/iloja6xk5rnwh/EVA_PORTABLE_UPDATES",
+  "portable_package_url": "https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file",
   "allowed_hosts": [
     "drive.google.com",
     "mediafire.com"

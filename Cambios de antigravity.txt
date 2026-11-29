@@ -5934,3 +5934,52 @@ const BULK_TOOLS=new Set([...BATCH_TOOLS,"merge","images_to_pdf","dossier","sema
   - HTTP en vivo contra `http://127.0.0.1:8090`: `client_build=2026-11-29-dark-tech-icons-1`, `icons_js_len=20234`, `html_sparkles=False`, `cop_sparkles=False`, `html_data_icons=34`, `fc_btn=True`, `admin_btn=True`.
   - Portable `..\EVA PORTABLE SUITE 2\EVA-PDF\templates\index.html`: `portable_has_icons=True`, `portable_has_admin=False`.
 --------------------------------------------------------------------------------
+
+## [CAMBIO-041] 2026-11-29 16:38 - Autorizacion de MediaFire (y subdominios) + resolucion directa de descarga ZIP en updater.py
+- **Resumen / Motivo**:
+  - Al consultar un Release que apunta `assets.core.url` a `https://www.mediafire.com/file/.../eva-core-win64.zip/file`, `validate_update_url()` rechazaba el dominio con `Origen de actualización no autorizado` porque:
+    1. `CLOUD_PROVIDER_SUFFIXES` no incluía `mediafire.com` / `.mediafire.com`.
+    2. La comparación sobre `allowed_hosts` (`extra_hosts`) era exacta (`host in normalized_extra`) y al configurar `mediafire.com` no cubría `www.mediafire.com` ni `download*.mediafire.com`.
+    3. Las URLs públicas `/file/<id>/<archivo>/file` de MediaFire devuelven primero la página HTML oficial que contiene el botón `<a id="downloadButton" href="https://downloadXXXX.mediafire.com/.../archivo.zip">`.
+  - Se añadieron `mediafire.com` y `.mediafire.com` en `CLOUD_PROVIDER_SUFFIXES`, coincidencia por subdominio en `validate_update_url()` (`host == ex or host.endswith("." + ex)`), y `_extract_mediafire_direct_link()` + `_stream_package_download()` (1 salto controlado validado HTTPS hacia `.mediafire.com` verificando SHA-256 + Zip-Slip).
+  - Se recompiló `EVA-PDF.exe` con PyInstaller hacia `..\EVA PORTABLE SUITE 2\EVA-PDF` conservando `version.json` y sin `eva-admin-btn`.
+- **Archivos modificados**:
+  - `updater.py` (modificado)
+  - `tests/test_updater.py` (modificado)
+  - `..\EVA PORTABLE SUITE 2\EVA-PDF\` (recompilado con PyInstaller)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `updater.py` (Lineas 32-44, 173-179 y 582-676)
+  <<< SEARCH
+      "www.dropbox.com",
+      "dl.dropboxusercontent.com",
+      ".sharepoint.com",
+  === REPLACE
+      "www.dropbox.com",
+      "dl.dropboxusercontent.com",
+      "mediafire.com",
+      ".mediafire.com",
+      ".sharepoint.com",
+  >>> END
+  <<< SEARCH
+      normalized_extra = {str(h or "").strip().lower() for h in extra_hosts if str(h or "").strip()}
+      if allow_public_https:
+          return clean
+      if host in GITHUB_UPDATE_HOSTS or host in normalized_extra or _host_matches_cloud_suffix(host):
+          return clean
+      raise UpdateError(f"Origen de actualización no autorizado: {url!r}")
+  === REPLACE
+      normalized_extra = {str(h or "").strip().lower().lstrip(".") for h in extra_hosts if str(h or "").strip()}
+      if allow_public_https:
+          return clean
+      matches_extra = any(host == ex or host.endswith("." + ex) for ex in normalized_extra)
+      if host in GITHUB_UPDATE_HOSTS or matches_extra or _host_matches_cloud_suffix(host):
+          return clean
+      raise UpdateError(f"Origen de actualización no autorizado: {url!r}")
+  >>> END
+  - Añade `_extract_mediafire_direct_link()` y `_stream_package_download()` en `updater.py` para extraer el enlace `download*.mediafire.com` desde `#downloadButton` si MediaFire responde HTML en el primer salto, y transmite el binario ZIP validando SHA-256.
+  - En `tests/test_updater.py`: agrega pruebas para `www.mediafire.com`, subdominios en `extra_hosts` y resolución HTML `#downloadButton` -> `download1476.mediafire.com`.
+- **Verificación:**
+  - `.\.venv\Scripts\python.exe -m unittest tests.test_updater -v` -> `Ran 4 tests in 0.469s -> OK`.
+  - Prueba en vivo sobre `http://127.0.0.1:8090` (`POST /api/system/update-check`): `ok=True`, `current_version=3.2.0`, `latest_version=3.2.1`, `update_available=True`, `asset_url=https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file`, `asset_size=527967888`.
+  - Prueba en vivo sobre la suite portable compilada `..\EVA PORTABLE SUITE 2` en puerto `8096`: `build=2026-11-29-dark-tech-icons-1`, `ok=True`, `current_version=3.2.0`, `latest_version=3.2.1`, `update_available=True`.
+--------------------------------------------------------------------------------
