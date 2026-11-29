@@ -15,6 +15,7 @@
   <script src="{{ url_for('static', filename='opening.js', v=build) }}" defer></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='processing_queue.css', v=build) }}">
   <script src="{{ url_for('static', filename='processing_queue.js', v=build) }}" defer></script>
+  <script src="{{ url_for('static', filename='icons.js', v=build) }}" defer></script>
   <script src="{{ url_for('static', filename='app.js', v=build) }}" defer></script>
   <script src="{{ url_for('static', filename='acrobat_editor.js', v=build) }}" defer></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='fc-transition.css', v=build) }}">
@@ -78,13 +79,13 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="EVA PDF Enterprise, inicio"><span class="brand-icon">E</span>EVA<span class="brand-dot">.</span><span class="brand-suffix">PDF Enterprise</span></a>
     <div class="header-actions">
-      <a href="http://172.23.174.11:8000/" class="btn-fc-center" data-fc-retorno id="fcCenterLink" title="Volver al portal central Falcon Center">🏛️ Ir a Falcon Center</a>
+      <a href="http://172.23.174.11:8000/" class="btn-fc-center" data-fc-retorno id="fcCenterLink" title="Volver al portal central Falcon Center"><span class="eva-ico eva-ico--inline" data-eva-icon="falcon" aria-hidden="true"></span><span>Ir a Falcon Center</span></a>
       <span class="network"><span></span> Entorno local</span>
-      <a href="#eva-copilot" class="header-copilot-link">✦ Copiloto IA Local</a>
+      <a href="#eva-copilot" class="header-copilot-link"><span class="eva-ico eva-ico--inline" data-eva-icon="console_doc" aria-hidden="true"></span><span>Copiloto Local</span></a>
       <a href="#privacidad" class="header-privacy-link">Privacidad</a>
-      <button type="button" id="eva-update-btn" class="icon-button eva-update-trigger" aria-label="Buscar actualizaciones en GitHub" title="Actualizaciones GitHub (EVA PDF)">🔄</button>
-      <button id="theme" class="icon-button" aria-label="Cambiar tema" title="Cambiar tema">◐</button>
-      <button type="button" id="eva-admin-btn" class="icon-button eva-admin-trigger" aria-label="Administrador de funciones" title="Acceso Administrador · Habilitar o inhabilitar funciones">🔐 Admin</button>
+      <button type="button" id="eva-update-btn" class="icon-button eva-update-trigger" aria-label="Buscar actualizaciones" title="Actualizaciones (EVA PDF)"><span class="eva-ico" data-eva-icon="refresh" aria-hidden="true"></span></button>
+      <button id="theme" class="icon-button" aria-label="Cambiar tema" title="Cambiar tema"><span class="eva-ico" data-eva-icon="contrast" aria-hidden="true"></span></button>
+      <button type="button" id="eva-admin-btn" class="icon-button eva-admin-trigger" aria-label="Administrador de funciones" title="Acceso Administrador · Habilitar o inhabilitar funciones"><span class="eva-ico eva-ico--inline" data-eva-icon="lock" aria-hidden="true"></span><span>Admin</span></button>
     </div>
   </header>
   <main>
@@ -101,10 +102,10 @@
       <div class="copilot-container">
         <div class="copilot-header">
           <div class="copilot-badge">
-            <span class="copilot-sparkle">✦</span> ASISTENTE COPILOTO LOCAL · 100% PRIVADO & AGÉNTICO
+            <span class="copilot-sparkle" data-eva-icon="console_doc" aria-hidden="true"></span> ASISTENTE LOCAL DE DOCUMENTOS · 100% PRIVADO
           </div>
           <h2 id="copilot-title">¿En qué puedo ayudarte hoy con tus PDF?</h2>
-          <p class="copilot-subtitle">Pregúntame cómo realizar cualquier tarea, busca herramientas o arrastra un PDF para resumirlo, hacerle preguntas o ejecutar acciones agénticas.</p>
+          <p class="copilot-subtitle">Pregúntame cómo realizar cualquier tarea, busca herramientas o arrastra un PDF para resumirlo, hacerle preguntas o ejecutar acciones guiadas.</p>
         </div>
 
         <div id="eva-copilot-locked" class="eva-section-locked" hidden></div>
@@ -112,25 +113,25 @@
         <div class="copilot-box" id="eva-copilot-box">
           <div class="copilot-input-row">
             <div class="copilot-input-wrapper">
-              <span class="copilot-input-icon">✦</span>
-              <input type="text" id="copilot-input" class="copilot-input" placeholder="Escribe tu consulta o tarea (ej. ¿cómo comprimo sin perder texto?, censurar correos, comparar contratos...)" aria-label="Consulta para el Copiloto EVA">
-              <button type="button" id="copilot-send" class="copilot-btn-send" title="Consultar al Copiloto">Consultar</button>
+              <span class="copilot-input-icon" data-eva-icon="console_doc" aria-hidden="true"></span>
+              <input type="text" id="copilot-input" class="copilot-input" placeholder="Escribe tu consulta o tarea (ej. ¿cómo comprimo sin perder texto?, censurar correos, comparar contratos...)" aria-label="Consulta para el Asistente EVA">
+              <button type="button" id="copilot-send" class="copilot-btn-send" title="Consultar al Asistente">Consultar</button>
             </div>
           </div>
 
           <div class="copilot-chips" aria-label="Sugerencias rápidas">
-            <button type="button" class="copilot-chip" data-prompt="¿Cómo reduzco el tamaño de mi PDF manteniendo la calidad de texto y vectores?">⚡ Reducir peso de PDF</button>
-            <button type="button" class="copilot-chip" data-prompt="¿Cómo firmo un documento con mi firma manuscrita y le quito el fondo blanco?">✍ Firmar manuscrito</button>
-            <button type="button" class="copilot-chip" data-prompt="¿Cómo censuro información confidencial o DNI de forma irreversible?">🛡 Censurar datos sensibles</button>
-            <button type="button" class="copilot-chip" data-prompt="¿Cómo comparo visualmente dos versiones de un PDF?">⚖ Comparar dos versiones</button>
-            <button type="button" class="copilot-chip" data-prompt="Quiero reconocer texto de un PDF escaneado con OCR">🔍 Reconocer texto (OCR)</button>
-            <button type="button" class="copilot-chip" data-prompt="¿Cómo uno varios archivos PDF en un solo documento?">📑 Unir varios PDF</button>
+            <button type="button" class="copilot-chip" data-prompt="¿Cómo reduzco el tamaño de mi PDF manteniendo la calidad de texto y vectores?"><span class="eva-ico eva-ico--chip" data-eva-icon="compress" aria-hidden="true"></span><span>Reducir peso de PDF</span></button>
+            <button type="button" class="copilot-chip" data-prompt="¿Cómo firmo un documento con mi firma manuscrita y le quito el fondo blanco?"><span class="eva-ico eva-ico--chip" data-eva-icon="signature" aria-hidden="true"></span><span>Firmar manuscrito</span></button>
+            <button type="button" class="copilot-chip" data-prompt="¿Cómo censuro información confidencial o DNI de forma irreversible?"><span class="eva-ico eva-ico--chip" data-eva-icon="shield" aria-hidden="true"></span><span>Censurar datos sensibles</span></button>
+            <button type="button" class="copilot-chip" data-prompt="¿Cómo comparo visualmente dos versiones de un PDF?"><span class="eva-ico eva-ico--chip" data-eva-icon="compare" aria-hidden="true"></span><span>Comparar dos versiones</span></button>
+            <button type="button" class="copilot-chip" data-prompt="Quiero reconocer texto de un PDF escaneado con OCR"><span class="eva-ico eva-ico--chip" data-eva-icon="ocr" aria-hidden="true"></span><span>Reconocer texto (OCR)</span></button>
+            <button type="button" class="copilot-chip" data-prompt="¿Cómo uno varios archivos PDF en un solo documento?"><span class="eva-ico eva-ico--chip" data-eva-icon="merge" aria-hidden="true"></span><span>Unir varios PDF</span></button>
           </div>
 
           <div class="copilot-dropzone" id="copilot-dropzone">
             <input type="file" id="copilot-file-input" accept=".pdf" hidden>
             <div class="copilot-drop-content" id="copilot-drop-content">
-              <span class="copilot-drop-icon">📄</span>
+              <span class="copilot-drop-icon" data-eva-icon="doc" aria-hidden="true"></span>
               <div class="copilot-drop-text">
                 <strong>Arrastra un archivo PDF aquí</strong> o <label for="copilot-file-input" class="copilot-upload-link">haz clic para seleccionarlo</label>
                 <small>Para resumir su contenido, hacerle preguntas específicas o aplicar planes de censura/marca de agua.</small>
@@ -143,7 +144,7 @@
                 <span id="copilot-loaded-meta" class="copilot-loaded-meta"></span>
               </div>
               <div class="copilot-loaded-actions">
-                <button type="button" id="copilot-btn-summarize" class="secondary small">📄 Resumir</button>
+                <button type="button" id="copilot-btn-summarize" class="secondary small"><span class="eva-ico eva-ico--inline" data-eva-icon="doc" aria-hidden="true"></span><span>Resumir</span></button>
                 <button type="button" id="copilot-btn-remove-file" class="icon-button small" title="Quitar archivo">✕</button>
               </div>
             </div>
@@ -156,7 +157,7 @@
 
     <section id="herramientas" class="tools-section" aria-labelledby="tools-title">
       <div class="section-heading"><div><span class="eyebrow muted">UNA HERRAMIENTA PARA CADA TAREA</span><h2 id="tools-title">Tu mesa de herramientas</h2></div><span id="tool-count" class="tool-count">Herramientas locales</span></div>
-      <div class="toolbar toolbar--search-only"><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
+      <div class="toolbar toolbar--search-only"><label class="search"><span class="eva-ico eva-ico--inline" data-eva-icon="search" aria-hidden="true"></span><input id="search" type="search" placeholder="Buscar herramienta…" aria-label="Buscar herramienta"></label></div>
       <div id="tier-hub" class="tier-hub" role="region" aria-label="Categorías principales de herramientas"></div>
       <div id="generative-panel" class="generative-panel" hidden>
         <div class="generative-panel-head">
@@ -166,7 +167,7 @@
             <p id="generative-sub" class="generative-sub"></p>
           </div>
           <div class="generative-head-actions">
-            <button type="button" id="generative-aio-launch" class="primary" hidden>✎ Abrir sesión encadenada →</button>
+            <button type="button" id="generative-aio-launch" class="primary" hidden><span class="eva-ico eva-ico--inline" data-eva-icon="chain" aria-hidden="true"></span><span>Abrir sesión encadenada →</span></button>
             <button type="button" id="generative-close" class="secondary" aria-label="Ocultar herramientas desplegadas">✕ Contraer</button>
           </div>
         </div>
@@ -402,7 +403,7 @@
           </label>
           <div class="eva-admin-global-actions">
             <button type="button" id="eva-global-portable-save" class="primary">Guardar enlace global</button>
-            <button type="button" id="eva-global-manifest-download" class="secondary" hidden>⬇️ Descargar manifest.json</button>
+            <button type="button" id="eva-global-manifest-download" class="secondary" hidden><span class="eva-ico eva-ico--inline" data-eva-icon="download" aria-hidden="true"></span><span>Descargar manifest.json</span></button>
           </div>
           <div id="eva-global-portable-status" class="eva-update-card" hidden></div>
         </div>
@@ -431,7 +432,7 @@
       </div>
 
       <footer class="eva-admin-foot">
-        <button type="button" id="eva-admin-reset-all" class="secondary">✅ Habilitar todas</button>
+        <button type="button" id="eva-admin-reset-all" class="secondary"><span class="eva-ico eva-ico--inline" data-eva-icon="check" aria-hidden="true"></span><span>Habilitar todas</span></button>
         <button type="button" id="eva-admin-done" class="primary">Listo</button>
       </footer>
     </div>
@@ -462,9 +463,9 @@
         <div id="eva-update-error" class="eva-admin-error" role="alert" hidden></div>
       </div>
       <footer class="eva-admin-foot">
-        <button type="button" id="eva-update-check-btn" class="secondary">🔍 Buscar actualización</button>
-        <button type="button" id="eva-update-stage-btn" class="secondary" hidden>⬇️ Descargar y verificar</button>
-        <button type="button" id="eva-update-apply-btn" class="primary" hidden>🔄 Reiniciar y aplicar</button>
+        <button type="button" id="eva-update-check-btn" class="secondary"><span class="eva-ico eva-ico--inline" data-eva-icon="search" aria-hidden="true"></span><span>Buscar actualización</span></button>
+        <button type="button" id="eva-update-stage-btn" class="secondary" hidden><span class="eva-ico eva-ico--inline" data-eva-icon="download" aria-hidden="true"></span><span>Descargar y verificar</span></button>
+        <button type="button" id="eva-update-apply-btn" class="primary" hidden><span class="eva-ico eva-ico--inline" data-eva-icon="refresh" aria-hidden="true"></span><span>Reiniciar y aplicar</span></button>
       </footer>
     </div>
   </dialog>
@@ -484,24 +485,24 @@
     >
       <header class="copilot-fab-head">
         <div class="copilot-fab-title-wrap">
-          <span class="copilot-sparkle" aria-hidden="true">✦</span>
+          <span class="copilot-sparkle" data-eva-icon="console_doc" aria-hidden="true"></span>
           <div>
             <h2 id="copilot-fab-title">Asistente Copiloto Local</h2>
-            <p class="copilot-fab-sub">Busca funciones o consulta al copiloto sin perder tu posición</p>
+            <p class="copilot-fab-sub">Busca funciones o consulta sin perder tu posición</p>
           </div>
         </div>
         <button type="button" id="copilot-fab-close" class="icon-button copilot-fab-close" aria-label="Cerrar asistente flotante" title="Cerrar (Esc)">✕</button>
       </header>
 
       <div class="copilot-fab-tabs" role="tablist" aria-label="Modos del asistente flotante">
-        <button type="button" role="tab" id="copilot-fab-tab-search" class="copilot-fab-tab active" data-fab-tab="search" aria-selected="true">⌕ Buscar funciones</button>
-        <button type="button" role="tab" id="copilot-fab-tab-ai" class="copilot-fab-tab" data-fab-tab="ai" aria-selected="false">✦ Copiloto IA</button>
+        <button type="button" role="tab" id="copilot-fab-tab-search" class="copilot-fab-tab active" data-fab-tab="search" aria-selected="true"><span class="eva-ico eva-ico--inline" data-eva-icon="search" aria-hidden="true"></span><span>Buscar funciones</span></button>
+        <button type="button" role="tab" id="copilot-fab-tab-ai" class="copilot-fab-tab" data-fab-tab="ai" aria-selected="false"><span class="eva-ico eva-ico--inline" data-eva-icon="console_doc" aria-hidden="true"></span><span>Asistente Local</span></button>
       </div>
 
       <div class="copilot-fab-body">
         <div id="copilot-fab-view-search" class="copilot-fab-view" role="tabpanel" aria-labelledby="copilot-fab-tab-search">
           <div class="copilot-fab-search-box">
-            <span class="copilot-fab-search-icon" aria-hidden="true">⌕</span>
+            <span class="copilot-fab-search-icon" data-eva-icon="search" aria-hidden="true"></span>
             <input type="search" id="copilot-fab-tool-input" class="copilot-fab-search-input" placeholder="Buscar función (ej. unir, comprimir, OCR, firmar, censurar…)" aria-label="Buscar función en EVA PDF" autocomplete="off">
             <button type="button" id="copilot-fab-tool-clear" class="copilot-fab-clear-btn" aria-label="Limpiar búsqueda" hidden>✕</button>
           </div>
@@ -513,26 +514,26 @@
           </div>
           <div class="copilot-fab-meta-row">
             <span id="copilot-fab-results-count" class="copilot-fab-results-count">Funciones disponibles</span>
-            <button type="button" id="copilot-fab-ask-ai" class="copilot-fab-inline-link" hidden>✦ Consultar esto al Copiloto IA</button>
+            <button type="button" id="copilot-fab-ask-ai" class="copilot-fab-inline-link" hidden><span class="eva-ico eva-ico--inline" data-eva-icon="console_doc" aria-hidden="true"></span><span>Consultar esto al Asistente</span></button>
           </div>
           <div id="copilot-fab-results" class="copilot-fab-results" role="listbox" aria-label="Resultados de funciones"></div>
         </div>
 
         <div id="copilot-fab-view-ai" class="copilot-fab-view" role="tabpanel" aria-labelledby="copilot-fab-tab-ai" hidden>
           <div class="copilot-input-wrapper copilot-fab-ai-input-wrap">
-            <span class="copilot-input-icon" aria-hidden="true">✦</span>
-            <input type="text" id="copilot-fab-ai-input" class="copilot-input" placeholder="Pregunta cómo hacer algo o analiza un PDF…" aria-label="Consulta rápida para el Copiloto EVA">
+            <span class="copilot-input-icon" data-eva-icon="console_doc" aria-hidden="true"></span>
+            <input type="text" id="copilot-fab-ai-input" class="copilot-input" placeholder="Pregunta cómo hacer algo o analiza un PDF…" aria-label="Consulta rápida para el Asistente EVA">
             <button type="button" id="copilot-fab-ai-send" class="copilot-btn-send copilot-fab-ai-send">Enviar</button>
           </div>
           <div class="copilot-fab-chips" aria-label="Consultas rápidas">
-            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="¿Cómo reduzco el tamaño de mi PDF manteniendo la calidad de texto y vectores?">⚡ Comprimir</button>
-            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="¿Cómo firmo un documento con mi firma manuscrita y le quito el fondo blanco?">✍ Firmar</button>
-            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="¿Cómo censuro información confidencial o DNI de forma irreversible?">🛡 Censurar</button>
-            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="Quiero reconocer texto de un PDF escaneado con OCR">🔍 OCR</button>
+            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="¿Cómo reduzco el tamaño de mi PDF manteniendo la calidad de texto y vectores?"><span class="eva-ico eva-ico--chip" data-eva-icon="compress" aria-hidden="true"></span><span>Comprimir</span></button>
+            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="¿Cómo firmo un documento con mi firma manuscrita y le quito el fondo blanco?"><span class="eva-ico eva-ico--chip" data-eva-icon="signature" aria-hidden="true"></span><span>Firmar</span></button>
+            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="¿Cómo censuro información confidencial o DNI de forma irreversible?"><span class="eva-ico eva-ico--chip" data-eva-icon="shield" aria-hidden="true"></span><span>Censurar</span></button>
+            <button type="button" class="copilot-chip copilot-fab-chip" data-prompt="Quiero reconocer texto de un PDF escaneado con OCR"><span class="eva-ico eva-ico--chip" data-eva-icon="ocr" aria-hidden="true"></span><span>OCR</span></button>
           </div>
           <div class="copilot-fab-filebar">
             <input type="file" id="copilot-fab-file-input" accept=".pdf" hidden>
-            <label for="copilot-fab-file-input" class="copilot-fab-file-btn" id="copilot-fab-file-label">📄 Adjuntar PDF local</label>
+            <label for="copilot-fab-file-input" class="copilot-fab-file-btn" id="copilot-fab-file-label"><span class="eva-ico eva-ico--inline" data-eva-icon="doc" aria-hidden="true"></span><span>Adjuntar PDF local</span></label>
             <span id="copilot-fab-file-name" class="copilot-fab-file-name" hidden></span>
             <button type="button" id="copilot-fab-file-summarize" class="copilot-fab-mini-btn" hidden>Resumir</button>
             <button type="button" id="copilot-fab-file-remove" class="copilot-fab-mini-btn" aria-label="Quitar PDF adjunto" hidden>✕</button>
@@ -543,7 +544,7 @@
 
       <footer class="copilot-fab-foot">
         <span class="copilot-fab-hint">Atajo: <kbd>Ctrl</kbd>+<kbd>K</kbd> · <kbd>Esc</kbd> cerrar</span>
-        <button type="button" id="copilot-fab-scroll-top" class="copilot-fab-top-btn" title="Volver al inicio y opciones fijas">⬆ Ir arriba</button>
+        <button type="button" id="copilot-fab-scroll-top" class="copilot-fab-top-btn" title="Volver al inicio y opciones fijas">↑ Ir arriba</button>
       </footer>
     </section>
 
@@ -555,10 +556,10 @@
       aria-expanded="false"
       aria-hidden="true"
       tabindex="-1"
-      title="Abrir Asistente Copiloto Local y búsqueda de funciones (Ctrl+K)"
+      title="Abrir Asistente Local y búsqueda de funciones (Ctrl+K)"
     >
-      <span class="copilot-fab-sparkle" aria-hidden="true">✦</span>
-      <span class="copilot-fab-label">Copiloto · Buscar</span>
+      <span class="copilot-fab-sparkle" data-eva-icon="console_doc" aria-hidden="true"></span>
+      <span class="copilot-fab-label">Asistente · Buscar</span>
       <span class="copilot-fab-badge" id="copilot-fab-file-badge" hidden>PDF</span>
     </button>
   </div>

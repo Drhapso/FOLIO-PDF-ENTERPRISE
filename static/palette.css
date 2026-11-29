@@ -1277,3 +1277,244 @@ html, body {
     animation: none !important;
   }
 }
+
+/* =============================================================================
+   ICONOS TÉCNICOS EN PALETA EXCLUSIVA DEL TEMA OSCURO
+   (Colores tomados exclusivamente de :root[data-theme=dark]: #141018, #211929,
+    #32243e, #45264d, #302947, #382b16, #26351d, #82718f, #c2b6d0, #f5f1fa,
+    #ead0f2, #c6bef6, #a4db59, #f9bb2c, #ffa7bc)
+   ============================================================================= */
+.eva-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.eva-ico--inline {
+  margin-right: 6px;
+}
+
+.eva-ico--chip {
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  border-radius: 6px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #c6bef6;
+}
+
+.eva-ico-svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.eva-ico-svg--sm {
+  width: 16px;
+  height: 16px;
+}
+
+.eva-ico-svg--xs {
+  width: 14px;
+  height: 14px;
+}
+
+.eva-ico-accent {
+  color: #f9bb2c;
+}
+
+.eva-ico-lime {
+  color: #a4db59;
+}
+
+.eva-ico-muted {
+  color: #82718f;
+}
+
+.eva-ico-error {
+  color: #ffa7bc;
+}
+
+/* Botones de cabecera e icon-button: pequeños iconos siempre con placa oscura */
+.topbar .icon-button,
+.eva-admin-head .icon-button,
+.copilot-fab-head .icon-button {
+  background: #211929;
+  color: #f5f1fa;
+  border-color: #82718f;
+}
+
+.topbar .icon-button:hover,
+.eva-admin-head .icon-button:hover,
+.copilot-fab-head .icon-button:hover {
+  background: #32243e;
+  border-color: #a4db59;
+  color: #a4db59;
+}
+
+.eva-admin-trigger {
+  gap: 5px;
+  width: auto;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.eva-admin-trigger .eva-ico--inline,
+.btn-fc-center .eva-ico--inline,
+.header-copilot-link .eva-ico--inline,
+.primary .eva-ico--inline,
+.secondary .eva-ico--inline,
+.search .eva-ico--inline {
+  margin-right: 0;
+}
+
+.header-copilot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-copilot-link .eva-ico,
+.btn-fc-center .eva-ico,
+.search .eva-ico,
+.primary .eva-ico,
+.secondary .eva-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #c6bef6;
+}
+
+.btn-fc-center .eva-ico {
+  color: #f9bb2c;
+}
+
+.eva-admin-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.eva-admin-stat .eva-ico {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #a4db59;
+}
+
+.eva-admin-stat--dev .eva-ico {
+  background: #382b16;
+  color: #f9bb2c;
+}
+
+.eva-admin-stat--maint .eva-ico {
+  background: #32243e;
+  color: #ffa7bc;
+}
+
+/* Placas de iconos de herramientas, tarjetas principales, tooltip y admin: paleta oscura exclusiva */
+:root .tier-card-icon,
+:root[data-theme=dark] .tier-card-icon,
+:root .tool-icon,
+:root[data-theme=dark] .tool-icon,
+:root .tool-tooltip-icon,
+:root[data-theme=dark] .tool-tooltip-icon,
+:root .eva-admin-row-icon,
+:root[data-theme=dark] .eva-admin-row-icon {
+  background: #211929;
+  color: #ead0f2;
+  border: 1px solid #82718f;
+}
+
+:root .tier-card[data-tier="basic"] .tier-card-icon,
+:root[data-theme=dark] .tier-card[data-tier="basic"] .tier-card-icon,
+:root .tool-card[data-category="optimize"] .tool-icon,
+:root[data-theme=dark] .tool-card[data-category="optimize"] .tool-icon,
+:root .tool-tooltip-icon[data-category="optimize"],
+:root[data-theme=dark] .tool-tooltip-icon[data-category="optimize"] {
+  background: #26351d;
+  color: #a4db59;
+  border-color: #82718f;
+}
+
+:root .tier-card[data-tier="advanced"] .tier-card-icon,
+:root[data-theme=dark] .tier-card[data-tier="advanced"] .tier-card-icon,
+:root .tool-card[data-category="convert"] .tool-icon,
+:root[data-theme=dark] .tool-card[data-category="convert"] .tool-icon,
+:root .tool-tooltip-icon[data-category="convert"],
+:root[data-theme=dark] .tool-tooltip-icon[data-category="convert"] {
+  background: #302947;
+  color: #c6bef6;
+  border-color: #82718f;
+}
+
+:root .tier-card[data-tier="professional"] .tier-card-icon,
+:root[data-theme=dark] .tier-card[data-tier="professional"] .tier-card-icon,
+:root .tool-card[data-category="organize"] .tool-icon,
+:root[data-theme=dark] .tool-card[data-category="organize"] .tool-icon,
+:root .tool-tooltip-icon[data-category="organize"],
+:root[data-theme=dark] .tool-tooltip-icon[data-category="organize"] {
+  background: #45264d;
+  color: #ead0f2;
+  border-color: #82718f;
+}
+
+:root .tier-card[data-tier="aio"] .tier-card-icon,
+:root[data-theme=dark] .tier-card[data-tier="aio"] .tier-card-icon,
+:root .tool-card[data-category="edit"] .tool-icon,
+:root[data-theme=dark] .tool-card[data-category="edit"] .tool-icon,
+:root .tool-tooltip-icon[data-category="edit"],
+:root[data-theme=dark] .tool-tooltip-icon[data-category="edit"] {
+  background: #382b16;
+  color: #f9bb2c;
+  border-color: #82718f;
+}
+
+.tool-card[data-category="edit"] .eva-ico-accent,
+.tier-card[data-tier="aio"] .eva-ico-accent,
+.tool-tooltip-icon[data-category="edit"] .eva-ico-accent {
+  color: #c6bef6;
+}
+
+.tool-card[data-category="optimize"] .eva-ico-lime,
+.tier-card[data-tier="basic"] .eva-ico-lime,
+.tool-tooltip-icon[data-category="optimize"] .eva-ico-lime {
+  color: #f9bb2c;
+}
+
+.tool-lock-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tool-lock-title .eva-ico {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #211929;
+  color: #f9bb2c;
+}
+
+.session-tool {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+}
+
+.session-tool .eva-ico {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #c6bef6;
+}

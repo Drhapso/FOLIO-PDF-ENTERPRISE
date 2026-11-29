@@ -186,9 +186,12 @@
       const out = targetFeed || feed;
       if (!out) return;
       out.hidden = false;
+      const iconMarkup = (name) => typeof window.evaIconMarkup === "function"
+        ? window.evaIconMarkup(name, "eva-ico-svg--sm")
+        : "";
       out.innerHTML = `
         <div class="copilot-card-response">
-          <div class="copilot-card-title"><span class="copilot-sparkle">✦</span> Analizando solicitud...</div>
+          <div class="copilot-card-title">${iconMarkup("console_doc")} Analizando solicitud...</div>
           <p class="copilot-reply-text">Procesando localmente en tu equipo sin salir a la red...</p>
         </div>
       `;
@@ -219,9 +222,10 @@
         const data = await res.json();
         renderResponse(data, out);
       } catch (err) {
+        const errIcon = typeof window.evaIconMarkup === "function" ? window.evaIconMarkup("alert_cone", "eva-ico-svg--sm") : "";
         out.innerHTML = `
           <div class="copilot-card-response">
-            <div class="copilot-card-title copilot-card-title-error">⚠️ No se pudo completar la consulta</div>
+            <div class="copilot-card-title copilot-card-title-error">${errIcon} No se pudo completar la consulta</div>
             <p class="copilot-reply-text">${escapeHtml(err.message)}</p>
           </div>
         `;
@@ -230,23 +234,24 @@
 
     function renderResponse(data, targetFeed) {
       const out = targetFeed || feed;
+      const ico = (name) => typeof window.evaIconMarkup === "function" ? window.evaIconMarkup(name, "eva-ico-svg--sm") : "";
       let html = `<div class="copilot-card-response">`;
 
       if (data.type === "summary") {
         html += `
-          <div class="copilot-card-title"><span class="copilot-sparkle">✦</span> Resumen del Documento</div>
+          <div class="copilot-card-title">${ico("doc")} Resumen del Documento</div>
           <p class="copilot-reply-text">${escapeHtml(data.reply)}</p>
         `;
         if (data.data && data.data.suggested_tools && data.data.suggested_tools.length) {
           html += `<div class="copilot-tools-row">`;
           data.data.suggested_tools.forEach((t) => {
-            html += `<button type="button" class="copilot-tool-cta" data-tool="${escapeHtml(t.id)}">${escapeHtml(t.icon)} ${escapeHtml(t.name)}</button>`;
+            html += `<button type="button" class="copilot-tool-cta" data-tool="${escapeHtml(t.id)}">${ico(t.id)} ${escapeHtml(t.name)}</button>`;
           });
           html += `</div>`;
         }
       } else if (data.type === "qa") {
         html += `
-          <div class="copilot-card-title"><span class="copilot-sparkle">✦</span> Respuestas encontradas en el PDF</div>
+          <div class="copilot-card-title">${ico("search")} Respuestas encontradas en el PDF</div>
           <p class="copilot-reply-text">${escapeHtml(data.reply)}</p>
         `;
         if (data.matches && data.matches.length) {
@@ -262,11 +267,11 @@
           html += `</div>`;
         }
         if (data.suggested_tool) {
-          html += `<button type="button" class="copilot-tool-cta" data-tool="${escapeHtml(data.suggested_tool.id)}">${escapeHtml(data.suggested_tool.icon)} Abrir en ${escapeHtml(data.suggested_tool.name)}</button>`;
+          html += `<button type="button" class="copilot-tool-cta" data-tool="${escapeHtml(data.suggested_tool.id)}">${ico(data.suggested_tool.id)} Abrir en ${escapeHtml(data.suggested_tool.name)}</button>`;
         }
       } else if (data.type === "plan") {
         html += `
-          <div class="copilot-card-title"><span class="copilot-sparkle">✦</span> Plan Agéntico Generado</div>
+          <div class="copilot-card-title">${ico("pipeline")} Plan de Ejecución</div>
           <p class="copilot-reply-text">${escapeHtml(data.reply)}</p>
           <ol class="copilot-plan-steps">
         `;
@@ -287,13 +292,13 @@
       } else if (data.recommended_tool) {
         const t = data.recommended_tool;
         html += `
-          <div class="copilot-card-title"><span class="copilot-sparkle">✦</span> Herramienta recomendada</div>
+          <div class="copilot-card-title">${ico(t.id)} Herramienta recomendada</div>
           <p class="copilot-reply-text">${escapeHtml(data.reply)}</p>
-          <button type="button" class="copilot-tool-cta" data-tool="${escapeHtml(t.id)}">${escapeHtml(t.icon)} Abrir ${escapeHtml(t.name)}</button>
+          <button type="button" class="copilot-tool-cta" data-tool="${escapeHtml(t.id)}">${ico(t.id)} Abrir ${escapeHtml(t.name)}</button>
         `;
       } else {
         html += `
-          <div class="copilot-card-title"><span class="copilot-sparkle">✦</span> Asistente EVA</div>
+          <div class="copilot-card-title">${ico("console_doc")} Asistente EVA</div>
           <p class="copilot-reply-text">${escapeHtml(data.reply)}</p>
         `;
       }
@@ -375,7 +380,7 @@
       return Array.from(document.querySelectorAll(".tool-card")).map((card) => ({
         id: card.dataset.toolId || "",
         name: card.querySelector("h3")?.textContent?.trim() || "",
-        icon: card.querySelector(".tool-icon")?.textContent?.trim() || "✦",
+        icon: card.querySelector(".tool-icon")?.textContent?.trim() || card.dataset.toolId || "doc",
         category: card.dataset.category || "organize",
         level: card.dataset.level || "basic",
         levelLabel: card.querySelector(".tool-level")?.textContent?.trim() || "Local",
@@ -418,10 +423,11 @@
       }
 
       if (!filtered.length) {
+        const aiBtnIco = typeof window.evaIconMarkup === "function" ? window.evaIconMarkup("console_doc", "eva-ico-svg--sm") : "";
         fabResults.innerHTML = `
           <div class="copilot-fab-empty">
             <p>No se encontraron funciones directas para "<strong>${escapeHtml(rawQuery)}</strong>".</p>
-            <button type="button" class="copilot-tool-cta copilot-fab-empty-ai">✦ Preguntar al Copiloto IA</button>
+            <button type="button" class="copilot-tool-cta copilot-fab-empty-ai">${aiBtnIco} Consultar al Asistente</button>
           </div>
         `;
         const askEmpty = fabResults.querySelector(".copilot-fab-empty-ai");
@@ -433,14 +439,16 @@
         .map((tool, idx) => {
           const activeCls = idx === fabHighlightedIndex ? " is-highlighted" : "";
           const lockedCls = tool.lockedState ? ` is-locked is-locked--${tool.lockedState}` : "";
+          const lockIconSvg = typeof window.evaIconMarkup === "function" ? window.evaIconMarkup("lock", "eva-ico-svg--xs") : "";
+          const toolIconSvg = typeof window.evaIconMarkup === "function" ? window.evaIconMarkup(tool.id) : escapeHtml(tool.icon);
           const badgeHtml = tool.lockedState
-            ? `<span class="copilot-fab-item-warn copilot-fab-item-locked">🔒 ${escapeHtml(tool.lockedLabel || "Función deshabilitada")}</span>`
+            ? `<span class="copilot-fab-item-warn copilot-fab-item-locked">${lockIconSvg} ${escapeHtml(tool.lockedLabel || "Función deshabilitada")}</span>`
             : tool.unavailable
               ? `<span class="copilot-fab-item-warn">Reiniciar servidor</span>`
               : tool.pendingMotor
                 ? `<span class="copilot-fab-item-warn">Motor pendiente</span>`
                 : "";
-          const arrowChar = tool.lockedState ? "🔒" : "↗";
+          const arrowChar = tool.lockedState ? lockIconSvg : "↗";
           return `
             <button
               type="button"
@@ -451,7 +459,7 @@
               data-fab-tool-id="${escapeHtml(tool.id)}"
               data-fab-index="${idx}"
             >
-              <span class="copilot-fab-item-icon" data-category="${escapeHtml(tool.category)}" aria-hidden="true">${escapeHtml(tool.icon)}</span>
+              <span class="copilot-fab-item-icon" data-category="${escapeHtml(tool.category)}" aria-hidden="true">${toolIconSvg}</span>
               <span class="copilot-fab-item-main">
                 <span class="copilot-fab-item-top">
                   <strong>${escapeHtml(tool.name)}</strong>

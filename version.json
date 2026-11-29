@@ -1,9 +1,13 @@
 {
   "app_version": "3.2.0",
   "channel": "stable",
-  "update_source": "external_cloud",
+  "update_source": "github",
   "manifest_url": "",
-  "allowed_hosts": [],
+  "portable_package_url": "https://www.mediafire.com/folder/iloja6xk5rnwh/EVA_PORTABLE_UPDATES",
+  "allowed_hosts": [
+    "drive.google.com",
+    "mediafire.com"
+  ],
   "github_repo": "Drhapso/FOLIO-PDF-ENTERPRISE",
   "manifest_asset": "manifest.json",
   "public_key_b64": ""

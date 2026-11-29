@@ -108,11 +108,46 @@
   box-shadow: 0 0 0 3px rgba(198, 190, 246, 0.2);
 }
 
-.copilot-input-icon {
-  color: #f9bb2c;
-  font-size: 1.15rem;
-  margin-right: 0.6rem;
+.copilot-sparkle,
+.copilot-input-icon,
+.copilot-drop-icon,
+.copilot-fab-sparkle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+}
+
+.copilot-sparkle,
+.copilot-input-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #c6bef6;
+}
+
+.copilot-input-icon {
+  margin-right: 0.6rem;
+}
+
+.copilot-drop-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #f9bb2c;
+}
+
+.copilot-fab-sparkle {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #211929;
+  border: 1px solid #82718f;
+  color: #a4db59;
 }
 
 .copilot-input {
@@ -155,6 +190,8 @@
 }
 
 .copilot-chip {
+  display: inline-flex;
+  align-items: center;
   background: var(--chip-bg, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--border-color, rgba(198, 190, 246, 0.2));
   color: var(--text-color, #d5d1e6);
@@ -678,26 +715,33 @@
   border-radius: 9px;
   display: grid;
   place-items: center;
-  font-size: 1rem;
-  font-weight: 700;
   flex-shrink: 0;
-  background: var(--organize-bg, #eee9f6);
-  color: var(--organize, #5a2666);
+  background: #45264d;
+  color: #ead0f2;
+  border: 1px solid #82718f;
 }
 
 .copilot-fab-item-icon[data-category="convert"] {
-  background: var(--convert-bg, #ece9fa);
-  color: var(--convert, #51458f);
+  background: #302947;
+  color: #c6bef6;
 }
 
 .copilot-fab-item-icon[data-category="edit"] {
-  background: var(--warning-bg, #fff0c7);
-  color: var(--warning, #644300);
+  background: #382b16;
+  color: #f9bb2c;
 }
 
 .copilot-fab-item-icon[data-category="optimize"] {
-  background: var(--success-bg, #e9f5d5);
-  color: var(--success, #355414);
+  background: #26351d;
+  color: #a4db59;
+}
+
+.copilot-fab-item-icon[data-category="edit"] .eva-ico-accent {
+  color: #c6bef6;
+}
+
+.copilot-fab-item-icon[data-category="optimize"] .eva-ico-lime {
+  color: #f9bb2c;
 }
 
 .copilot-fab-item-main {

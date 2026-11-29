@@ -7,28 +7,28 @@ const TIER_CARDS = [
     id: "basic",
     eyebrow: "ESENCIAL · USO DIARIO",
     title: "Edición básica",
-    icon: "◈",
+    icon: "tier_basic",
     desc: "Unir, dividir, rotar, extraer o eliminar páginas, comprimir y convertir imágenes al instante.",
   },
   {
     id: "advanced",
     eyebrow: "PRODUCTIVIDAD · OFFICE Y OCR",
     title: "Edición avanzada",
-    icon: "⚡",
+    icon: "tier_advanced",
     desc: "Convertir Word/Excel/PPT ⇄ PDF, digitalizar escaneos con OCR, editar texto, formularios y comparar.",
   },
   {
     id: "professional",
-    eyebrow: "SEGURIDAD · IA · FORENSE",
+    eyebrow: "SEGURIDAD · FORENSE · TRAZADO",
     title: "Edición profesional",
-    icon: "✦",
+    icon: "tier_professional",
     desc: "Firma criptográfica, censura irreversible, traducción neuronal offline, auditoría forense y PII.",
   },
   {
     id: "aio",
     eyebrow: "FLUJO ENCADENADO · TODO EN UNO",
     title: "Editor AIO (todo en uno)",
-    icon: "✎",
+    icon: "tier_aio",
     desc: "Reúne herramientas compatibles para editar un mismo PDF paso a paso en una sola sesión continua.",
   },
 ];
@@ -150,10 +150,19 @@ function showEvaToast(message, isWarn = false) {
   }, 3800);
 }
 
+function renderSvgIconInto(el, iconKey, fallbackText = "", extraClass = "") {
+  if (!el) return;
+  if (typeof window.createEvaIcon === "function") {
+    el.replaceChildren(window.createEvaIcon(iconKey, extraClass));
+  } else {
+    el.textContent = fallbackText || "";
+  }
+}
+
 function notifyLockedTool(toolName, lockInfo) {
   const label = lockInfo?.label || "Función deshabilitada";
   const suffix = lockInfo?.note ? ` — ${lockInfo.note}` : "";
-  showEvaToast(`🔒 ${toolName}: ${label}${suffix}`, true);
+  showEvaToast(`${toolName}: ${label}${suffix}`, true);
 }
 
 function applyModuleLocks() {
@@ -255,7 +264,8 @@ function showToolTooltip(tool, card) {
   tooltipTargetCard = card;
   tip.replaceChildren();
   const head = document.createElement("div"); head.className = "tool-tooltip-head";
-  const ico = document.createElement("span"); ico.className = "tool-tooltip-icon"; ico.textContent = tool.icon; ico.setAttribute("aria-hidden", "true");
+  const ico = document.createElement("span"); ico.className = "tool-tooltip-icon"; ico.dataset.category = tool.category || "organize"; ico.setAttribute("aria-hidden", "true");
+  renderSvgIconInto(ico, tool.id, tool.icon, "eva-ico-svg--sm");
   const title = document.createElement("span"); title.className = "tool-tooltip-title"; title.textContent = tool.name;
   const tier = document.createElement("span"); tier.className = "tool-tooltip-tier"; tier.textContent = tool.tierLabel || LEVEL_LABELS[tool.level] || "Local";
   head.append(ico, title, tier);
@@ -320,11 +330,11 @@ function renderTierHub() {
     head.className = "tier-card-head";
     const ico = document.createElement("span");
     ico.className = "tier-card-icon";
-    ico.textContent = tier.icon;
     ico.setAttribute("aria-hidden", "true");
+    renderSvgIconInto(ico, tier.icon, "");
     const badge = document.createElement("span");
     badge.className = "tier-card-count";
-    badge.textContent = multiLock ? `🔒 ${multiLock.label}` : `${tierTools.length} funciones`;
+    badge.textContent = multiLock ? multiLock.label : `${tierTools.length} funciones`;
     head.append(ico, badge);
 
     const ey = document.createElement("span");
@@ -339,7 +349,7 @@ function renderTierHub() {
 
     const foot = document.createElement("span");
     foot.className = "tier-card-cta";
-    foot.textContent = isOpen ? "Ocultar opciones ▲" : "Desplegar funciones ✨";
+    foot.textContent = isOpen ? "Ocultar opciones ↑" : "Desplegar funciones →";
 
     card.append(head, ey, title, desc, foot);
     card.addEventListener("click", () => {
@@ -397,11 +407,17 @@ function renderTools({ animate = false } = {}) {
       card.dataset.lockState = lockInfo.state;
       card.setAttribute("aria-disabled", "true");
     }
-    const icon = document.createElement("span"); icon.className="tool-icon"; icon.textContent=tool.icon; icon.setAttribute("aria-hidden","true");
+    const icon = document.createElement("span"); icon.className="tool-icon"; icon.setAttribute("aria-hidden","true");
+    renderSvgIconInto(icon, tool.id, tool.icon);
     const title = document.createElement("h3"); title.textContent=tool.name;
     const desc = document.createElement("p"); desc.textContent=tool.desc;
     const levelPill = document.createElement("span"); levelPill.className="tool-level"; levelPill.dataset.level=tool.level || "basic"; levelPill.textContent=LEVEL_LABELS[tool.level] || "Local";
-    const arrow = document.createElement("span"); arrow.className="card-arrow"; arrow.textContent=lockInfo ? "🔒" : "↗"; arrow.setAttribute("aria-hidden","true");
+    const arrow = document.createElement("span"); arrow.className="card-arrow"; arrow.setAttribute("aria-hidden","true");
+    if (lockInfo) {
+      renderSvgIconInto(arrow, "lock", "", "eva-ico-svg--xs");
+    } else {
+      arrow.textContent = "↗";
+    }
     if (lockInfo) {
       const rail = document.createElement("span");
       rail.className = "tool-lock-rail";
@@ -414,7 +430,12 @@ function renderTools({ animate = false } = {}) {
       lockBanner.className = "tool-lock-banner";
       const lockTitle = document.createElement("span");
       lockTitle.className = "tool-lock-title";
-      lockTitle.textContent = (lockInfo.state === "maintenance" ? "🛠️ " : "🚧 ") + lockInfo.label;
+      const lockIco = document.createElement("span");
+      lockIco.className = "eva-ico eva-ico--inline";
+      renderSvgIconInto(lockIco, lockInfo.state === "maintenance" ? "wrench" : "alert_cone", "", "eva-ico-svg--xs");
+      const lockTxt = document.createElement("span");
+      lockTxt.textContent = lockInfo.label;
+      lockTitle.append(lockIco, lockTxt);
       lockBanner.append(lockTitle);
       if (lockInfo.note) {
         const lockNote = document.createElement("span");
@@ -504,7 +525,12 @@ function renderSessionTools() {
     button.classList.toggle("active",tool.id===current.id);
     button.disabled=busy || Boolean(lockInfo);
     button.setAttribute("aria-current",tool.id===current.id?"page":"false");
-    button.textContent=lockInfo ? `🔒 ${tool.name} (${lockInfo.label})` : `${tool.icon} ${tool.name}`;
+    const sIco = document.createElement("span");
+    sIco.className = "eva-ico eva-ico--inline";
+    renderSvgIconInto(sIco, lockInfo ? "lock" : tool.id, tool.icon, "eva-ico-svg--xs");
+    const sLbl = document.createElement("span");
+    sLbl.textContent = lockInfo ? `${tool.name} (${lockInfo.label})` : tool.name;
+    button.append(sIco, sLbl);
     button.addEventListener("click",()=>{
       if (lockInfo) { notifyLockedTool(tool.name, lockInfo); return; }
       openTool(tool,{keepSessionFile:true});
@@ -1471,14 +1497,14 @@ window.getEvaToolsCatalog = function() {
 // =========================================================================
 function getAllManagedFeatures() {
   const extraModules = [
-    { id: "multi_edit", name: "Editor AIO (todo en uno)", icon: "✎", levelLabel: "Módulo de sesión" },
-    { id: "eva_copilot", name: "Copiloto IA Local", icon: "✦", levelLabel: "Asistente IA" },
-    { id: "desktop_tools", name: "Escritorio, cámara e impresión", icon: "🖥️", levelLabel: "Módulo local" },
+    { id: "multi_edit", name: "Editor AIO (todo en uno)", icon: "tier_aio", levelLabel: "Módulo de sesión" },
+    { id: "eva_copilot", name: "Copiloto IA Local", icon: "console_doc", levelLabel: "Asistente local" },
+    { id: "desktop_tools", name: "Escritorio, cámara e impresión", icon: "console_doc", levelLabel: "Módulo local" },
   ];
   return tools.map((t) => ({
     id: t.id,
     name: t.name,
-    icon: t.icon,
+    icon: t.id,
     levelLabel: LEVEL_LABELS[t.level] || "Local",
   })).concat(extraModules);
 }
@@ -1488,13 +1514,19 @@ function updateAdminTriggerBadge() {
   if (!btn) return;
   const blockedCount = Object.keys(featureFlags || {}).length;
   btn.classList.toggle("is-admin", Boolean(adminSession.is_admin));
+  const icoSpan = document.createElement("span");
+  icoSpan.className = "eva-ico eva-ico--inline";
+  icoSpan.setAttribute("aria-hidden", "true");
+  renderSvgIconInto(icoSpan, adminSession.is_admin ? "shield" : "lock", "", "eva-ico-svg--sm");
+  const textSpan = document.createElement("span");
   if (adminSession.is_admin) {
-    btn.textContent = blockedCount > 0 ? `🛡️ Admin (${blockedCount})` : "🛡️ Admin";
+    textSpan.textContent = blockedCount > 0 ? `Admin (${blockedCount})` : "Admin";
     btn.title = `Sesión administrativa activa (${adminSession.nombre || adminSession.username}) · Gestionar funciones`;
   } else {
-    btn.textContent = "🔐 Admin";
+    textSpan.textContent = "Admin";
     btn.title = "Acceso Administrador · Habilitar o inhabilitar funciones";
   }
+  btn.replaceChildren(icoSpan, textSpan);
 }
 
 async function checkAdminSession() {
@@ -1533,17 +1565,25 @@ function renderAdminFeatureList() {
   const enabledCount = allItems.length - devCount - maintCount;
 
   statsEl.replaceChildren();
-  const makeStat = (text, extraCls = "") => {
+  const makeStat = (text, extraCls = "", iconKey = "") => {
     const s = document.createElement("span");
     s.className = "eva-admin-stat" + (extraCls ? " " + extraCls : "");
-    s.textContent = text;
+    if (iconKey) {
+      const iEl = document.createElement("span");
+      iEl.className = "eva-ico eva-ico--inline";
+      renderSvgIconInto(iEl, iconKey, "", "eva-ico-svg--xs");
+      s.append(iEl);
+    }
+    const tEl = document.createElement("span");
+    tEl.textContent = text;
+    s.append(tEl);
     return s;
   };
   statsEl.append(
     makeStat(`Total: ${allItems.length}`),
-    makeStat(`✅ Habilitadas: ${enabledCount}`),
-    makeStat(`🚧 En desarrollo: ${devCount}`, "eva-admin-stat--dev"),
-    makeStat(`🛠️ En Mantenimiento: ${maintCount}`, "eva-admin-stat--maint")
+    makeStat(`Habilitadas: ${enabledCount}`, "", "check"),
+    makeStat(`En desarrollo: ${devCount}`, "eva-admin-stat--dev", "alert_cone"),
+    makeStat(`En Mantenimiento: ${maintCount}`, "eva-admin-stat--maint", "wrench")
   );
 
   const q = normalized(($("eva-admin-search")?.value || "").trim());
@@ -1574,8 +1614,8 @@ function renderAdminFeatureList() {
     info.className = "eva-admin-row-info";
     const ico = document.createElement("span");
     ico.className = "eva-admin-row-icon";
-    ico.textContent = item.icon;
     ico.setAttribute("aria-hidden", "true");
+    renderSvgIconInto(ico, item.id, item.icon, "eva-ico-svg--sm");
     const txt = document.createElement("div");
     txt.className = "eva-admin-row-text";
     const nameEl = document.createElement("strong");
@@ -1589,9 +1629,9 @@ function renderAdminFeatureList() {
     sel.className = "eva-admin-select";
     sel.setAttribute("aria-label", `Estado de ${item.name}`);
     [
-      ["enabled", "✅ Habilitada"],
-      ["development", "🚧 Función en desarrollo"],
-      ["maintenance", "🛠️ Función en Mantenimiento"],
+      ["enabled", "Habilitada"],
+      ["development", "Función en desarrollo"],
+      ["maintenance", "Función en Mantenimiento"],
     ].forEach(([val, lbl]) => {
       const opt = document.createElement("option");
       opt.value = val;

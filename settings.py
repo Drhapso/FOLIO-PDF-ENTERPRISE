@@ -43,6 +43,7 @@ DEFAULTS = {
     "allow_wasm_viewer": False,
     "max_ai_jobs": 1,
     "addons_dir": "addons",
+    "update": {},
 }
 
 
@@ -99,6 +100,8 @@ def load_settings(root: Path = ROOT) -> dict:
     for key in ("secure_transport", "editor_live_preview", "enable_v2_modules", "allow_external_ai", "allow_wasm_viewer"):
         if type(config[key]) is not bool:
             raise ValueError(f"{key} debe ser booleano.")
+    if not isinstance(config["update"], dict):
+        raise ValueError("Configuracion no valida: update.")
     data = root / "instance"
     data.mkdir(exist_ok=True)
     from performance import tune

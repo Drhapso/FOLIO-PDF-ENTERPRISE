@@ -5876,3 +5876,61 @@ const BULK_TOOLS=new Set([...BATCH_TOOLS,"merge","images_to_pdf","dossier","sema
   - `.\.venv\Scripts\python.exe -m unittest tests.test_admin_feature_flags tests.test_updater tests.test_platform.PlatformTests.test_health_and_page tests.test_platform.PlatformTests.test_origin_and_client_build -v` -> `Ran 9 tests in 4.957s -> OK`.
   - HTTP en vivo contra `http://127.0.0.1:8090` (`build=2026-11-29-admin-global-update-1`): `POST /api/admin/login` con usuario local `admin` -> `LIVE_LOGIN_OK: True`; `GET /api/admin/portable-update` -> `LIVE_PORTABLE_CONFIG_OK: True`, `PORTABLE_DIR_EXISTS: True`.
 --------------------------------------------------------------------------------
+
+## [CAMBIO-040] 2026-11-29 16:07 - Sistema de iconos tecnicos SVG en paleta exclusiva del tema oscuro y compatibilidad de config["update"]
+- **Resumen / Motivo**:
+  - Se reemplazaron todos los iconos pequeños de la interfaz (barra superior, 4 tarjetas principales, catálogo completo de herramientas, tooltip flotante, tarjetas/chips/dropzone/botón flotante del Asistente Local y consola Admin) por iconos vectoriales SVG nítidos de estilo técnico/editorial (`static/icons.js`), eliminando las estrellas/chispas tipo IA (`✦`, `✨`) y los emojis coloridos del sistema (`🏛️`, `🔐`, `🔄`, `🔍`, `⚡`, `✍`, `🛡`, `⚖`, `📑`, `📄`, `🛠️`, `🚧`, `✅`, `⬇️`, `⚠️`).
+  - Se forzó el uso exclusivo de la paleta hexadecimal del tema oscuro (`:root[data-theme=dark]` en `static/palette.css` y `static/copilot.css`: `#141018`, `#211929`, `#32243e`, `#45264d`, `#302947`, `#382b16`, `#26351d`, `#82718f`, `#c2b6d0`, `#f5f1fa`, `#ead0f2`, `#c6bef6`, `#a4db59`, `#f9bb2c`, `#ffa7bc`) en todos los contenedores e iconos pequeños, tanto en tema claro como en tema oscuro.
+  - Se conservó intacto `<a ... id="fcCenterLink" ...>...Ir a Falcon Center</a>` en `templates/index.html` reemplazando únicamente el emoji por el icono vectorial `falcon`.
+  - Se actualizó `settings.py` para aceptar la clave `"update": {}` dentro de `config/site_config.json` sin lanzar `ValueError("Configuracion desconocida o no valida.")`.
+  - Se elevó `CLIENT_BUILD` a `"2026-11-29-dark-tech-icons-1"` en `server.py` y se sincronizaron los archivos actualizados en `..\EVA PORTABLE SUITE 2\EVA-PDF\` manteniendo removido `eva-admin-btn`.
+- **Archivos modificados / creados**:
+  - `static/icons.js` (creado)
+  - `templates/index.html` (modificado)
+  - `templates/editor.html` (modificado)
+  - `static/app.js` (modificado)
+  - `static/copilot.js` (modificado)
+  - `static/copilot.css` (modificado)
+  - `static/palette.css` (modificado)
+  - `settings.py` (modificado)
+  - `server.py` (modificado)
+  - `..\EVA PORTABLE SUITE 2\EVA-PDF\` (sincronizado sin `eva-admin-btn`)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `settings.py` (Lineas 45-48 y 100-104)
+  <<< SEARCH
+      "addons_dir": "addons",
+  }
+  === REPLACE
+      "addons_dir": "addons",
+      "update": {},
+  }
+  >>> END
+  <<< SEARCH
+      for key in ("secure_transport", "editor_live_preview", "enable_v2_modules", "allow_external_ai", "allow_wasm_viewer"):
+          if type(config[key]) is not bool:
+              raise ValueError(f"{key} debe ser booleano.")
+  === REPLACE
+      for key in ("secure_transport", "editor_live_preview", "enable_v2_modules", "allow_external_ai", "allow_wasm_viewer"):
+          if type(config[key]) is not bool:
+              raise ValueError(f"{key} debe ser booleano.")
+      if not isinstance(config["update"], dict):
+          raise ValueError("Configuracion no valida: update.")
+  >>> END
+
+  Archivo: `server.py` (Linea 54)
+  <<< SEARCH
+  CLIENT_BUILD = "2026-11-29-admin-global-update-1"
+  === REPLACE
+  CLIENT_BUILD = "2026-11-29-dark-tech-icons-1"
+  >>> END
+
+  - En `static/icons.js`: define `ICON_DEFS`, `TOOL_ICON_MAP`, `createEvaIcon()`, `evaIconMarkup()` y `hydrateEvaIcons()` sobre retícula `20x20` con clases `.eva-ico-svg`, `.eva-ico-accent`, `.eva-ico-lime`, `.eva-ico-muted`, `.eva-ico-error`.
+  - En `templates/index.html`: carga `icons.js` antes de `app.js` y reemplaza emojis/chispas `✦`/`✨` por `<span class="eva-ico" data-eva-icon="..."></span>`.
+  - En `static/app.js` y `static/copilot.js`: usa `renderSvgIconInto()` / `evaIconMarkup()` para tarjetas principales, herramientas, tooltip, sesión encadenada, panel admin y Copiloto.
+  - En `static/palette.css` y `static/copilot.css`: aplica exclusivamente los colores de `:root[data-theme=dark]` a todos los iconos y placas pequeñas.
+- **Verificación:**
+  - `node --check static/icons.js`, `static/app.js`, `static/copilot.js` -> `js_checks=OK`.
+  - Suite completa previa de 10 pruebas (`tests.test_admin_feature_flags`, `tests.test_updater`, `tests.test_platform`, `tests.test_scan_office_bridge`) -> `Ran 10 tests in 3.285s -> OK`; tras ajuste final de una línea fallback en `copilot.js:383`, `tests.test_updater` (`4 tests`) `OK` (con RAM disponible en host temporalmente en `379 MB < 512 MB` mientras `8090` está en ejecución).
+  - HTTP en vivo contra `http://127.0.0.1:8090`: `client_build=2026-11-29-dark-tech-icons-1`, `icons_js_len=20234`, `html_sparkles=False`, `cop_sparkles=False`, `html_data_icons=34`, `fc_btn=True`, `admin_btn=True`.
+  - Portable `..\EVA PORTABLE SUITE 2\EVA-PDF\templates\index.html`: `portable_has_icons=True`, `portable_has_admin=False`.
+--------------------------------------------------------------------------------

@@ -51,7 +51,7 @@ from updater import (
     update_status,
 )
 
-CLIENT_BUILD = "2026-11-29-admin-global-update-1"
+CLIENT_BUILD = "2026-11-29-dark-tech-icons-1"
 LOG = logging.getLogger("pdf_lan")
 _FC_LAN_CACHE: dict[str, object] = {"ts": 0.0, "result": None}
 _FC_LAN_LOCK = threading.Lock()
