@@ -100,13 +100,10 @@ FOLIO-PDF-ENTERPRISE/
 
 ---
 
-## Documentación adicional y guías
+## Documentación
 
 - [Guía de primer arranque local](docs/GUIA_PRIMER_ARRANQUE.txt)
 - [Configuración de red LAN, firewall y administrador](docs/CONFIGURACION_PROYECTO_BLANCO.md)
-- [Distribución portable y actualizaciones automáticas](docs/DISTRIBUCION_OFFLINE.md)
-- [Manual técnico y operación avanzada](docs/MANUAL_TECNICO.md)
-- [Historial de mejoras](CHANGELOG.md)
 
 ---
 

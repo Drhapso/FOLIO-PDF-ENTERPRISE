@@ -1,0 +1,27 @@
+
+## [CAMBIO-044] 2026-11-29 17:20 - Simplificacion de enlaces en seccion Documentacion de README.md
+- **Resumen / Motivo**:
+  - Se retiraron de `README.md` los enlaces a documentación técnica/offline/historial (`DISTRIBUCION_OFFLINE.md`, `MANUAL_TECNICO.md`, `CHANGELOG.md`), dejando únicamente los enlaces esenciales solicitados: `docs/GUIA_PRIMER_ARRANQUE.txt` y `docs/CONFIGURACION_PROYECTO_BLANCO.md`.
+  - Se sincronizó `README.md` hacia `..\EVA PORTABLE SUITE 2\EVA-PDF\README.md`.
+- **Archivos modificados**:
+  - `README.md` (modificado)
+  - `..\EVA PORTABLE SUITE 2\EVA-PDF\README.md` (sincronizado)
+- **Detalle de implementacion para GitHub Copilot Chat**:
+  Archivo: `README.md` (Lineas 103-110)
+  <<< SEARCH
+  ## Documentación adicional y guías
+
+  - [Guía de primer arranque local](docs/GUIA_PRIMER_ARRANQUE.txt)
+  - [Configuración de red LAN, firewall y administrador](docs/CONFIGURACION_PROYECTO_BLANCO.md)
+  - [Distribución portable y actualizaciones automáticas](docs/DISTRIBUCION_OFFLINE.md)
+  - [Manual técnico y operación avanzada](docs/MANUAL_TECNICO.md)
+  - [Historial de mejoras](CHANGELOG.md)
+  === REPLACE
+  ## Documentación
+
+  - [Guía de primer arranque local](docs/GUIA_PRIMER_ARRANQUE.txt)
+  - [Configuración de red LAN, firewall y administrador](docs/CONFIGURACION_PROYECTO_BLANCO.md)
+  >>> END
+- **Verificación:**
+  - `git diff -- README.md` confirma únicamente los 2 enlaces solicitados.
+--------------------------------------------------------------------------------
