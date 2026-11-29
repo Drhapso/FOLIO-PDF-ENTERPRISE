@@ -47,6 +47,20 @@ DEFAULTS = {
 }
 
 
+_ALLOWED_OCR_CODES = frozenset({
+    "spa", "eng", "fra", "por", "deu", "ita", "chi_sim", "jpn", "kor",
+    "rus", "ara", "hin", "nld", "pol", "tur", "swe", "ukr", "vie", "ind", "ell",
+})
+_DEFAULT_ALLOWED_OCR_LANGUAGES = ("spa", "eng", "spa+eng")
+
+
+def _valid_ocr_language(value: str) -> bool:
+    if value in _DEFAULT_ALLOWED_OCR_LANGUAGES:
+        return True
+    parts = [p for p in value.split("+") if p]
+    return bool(parts) and len(parts) <= 4 and all(p in _ALLOWED_OCR_CODES for p in parts)
+
+
 def load_settings(root: Path = ROOT) -> dict:
     config = DEFAULTS.copy()
     source = root / "config" / "site_config.json"
@@ -83,7 +97,7 @@ def load_settings(root: Path = ROOT) -> dict:
     for key in ("host", "ocr_language", "libreoffice_path", "ai_mode", "ai_loopback_url", "ai_edge_endpoint", "addons_dir"):
         if not isinstance(config[key], str):
             raise ValueError(f"Configuracion no valida: {key}.")
-    if not config["host"] or config["ocr_language"] not in ("spa", "eng", "spa+eng"):
+    if not config["host"] or not _valid_ocr_language(config["ocr_language"]):
         raise ValueError("Host o idioma OCR no valido.")
     if config["ai_mode"] not in ("disabled", "local_addon", "loopback_slm", "edge_opt_in"):
         raise ValueError("Modo AI no valido.")

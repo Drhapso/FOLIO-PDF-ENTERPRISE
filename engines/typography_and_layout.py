@@ -22,7 +22,7 @@ import pymupdf as pdf
 from PIL import Image, UnidentifiedImageError
 
 from acrobat_tools import FONT_FAMILY_MAPPING, WINDOWS_FONTS_DIR, parse_color, resolve_font
-from engines.addons import active_ai_target, call_ai_backend
+from engines.addons import TRANSLATION_LANGUAGE_BY_CODE, active_ai_target, call_ai_backend
 from engines.vectors_and_tables import _fit_text_in_box
 from pdf_engine import ProcessingError, capabilities, open_pdf, pages_from, render, save
 
@@ -891,7 +891,34 @@ _OFFLINE_GLOSSARY = {
     },
 }
 _NMT_BUNDLE_CACHE: dict[tuple[str, str], dict] = {}
-_TRANSLATABLE_LETTER_RE = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]")
+_COMPLEX_SCRIPT_LANGS = frozenset({"ar", "hi", "zh", "ja", "ko"})
+_RTL_LANGS = frozenset({"ar"})
+_UNICASE_LANGS = frozenset({"ar", "hi", "zh", "ja", "ko"})
+_COMPLEX_FONT_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
+    "ar": (
+        ("NotoSansArabic", "NotoSansArabic-Regular.ttf"),
+        ("NotoNaskhArabic", "NotoNaskhArabic-Regular.ttf"),
+        ("Tahoma", "tahoma.ttf"),
+        ("Arial", "arial.ttf"),
+    ),
+    "zh": (
+        ("MicrosoftYaHei", "msyh.ttc"),
+        ("SimHei", "simhei.ttf"),
+        ("SimSun", "simsun.ttc"),
+    ),
+    "ja": (
+        ("YuGothic", "YuGothR.ttc"),
+        ("MSGothic", "msgothic.ttc"),
+        ("MicrosoftYaHei", "msyh.ttc"),
+    ),
+    "ko": (
+        ("MalgunGothic", "malgun.ttf"),
+    ),
+    "hi": (
+        ("NirmalaUI", "Nirmala.ttf"),
+    ),
+}
+_TRANSLATABLE_LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 _NON_LINGUISTIC_RE = re.compile(
     r"^(?:https?://\S+|ftp://\S+|mailto:\S+|\S+@\S+\.\S+|[\d\s.,:/%+\-()$€£#*]+)$",
     re.IGNORECASE,
@@ -901,11 +928,11 @@ _LIST_PREFIX_RE = re.compile(
     re.DOTALL,
 )
 _SENTENCE_SPLIT_RE = re.compile(
-    r"(?<!\bAv)(?<!\bCra)(?<!\bNo)(?<!\bNro)(?<!\bDr)(?<!\bDra)(?<!\bSr)(?<!\bSra)(?<!\bSrta)(?<!\bIng)"
+    r"(?:(?<!\bAv)(?<!\bCra)(?<!\bNo)(?<!\bNro)(?<!\bDr)(?<!\bDra)(?<!\bSr)(?<!\bSra)(?<!\bSrta)(?<!\bIng)"
     r"(?<!\bArq)(?<!\bAbg)(?<!\bLic)(?<!\bProf)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bSt)(?<!\bArt)"
     r"(?<!\bTel)(?<!\bExt)(?<!\bDir)(?<!\bOf)(?<!\bEdif)(?<!\bFig)(?<!\bpág)(?<!\bVol)(?<!\bCap)(?<!\bSec)"
     r"(?<!\bInc)(?<!\bCorp)(?<!\bLtda)(?<!\bS\.A)(?<!\bA\.S)(?<!\bD\.C)(?<!\bC\.C)(?<!\bC\.E)(?<!\bC\.P)"
-    r"(?<!\bT\.P)(?<!\bU\.S)(?<!\bEtc)(?<=[.!?])\s+"
+    r"(?<!\bT\.P)(?<!\bU\.S)(?<!\bEtc)(?<=[.!?])\s+|(?<=[。！？؟])\s*)"
 )
 
 # Patrones para proteccion de datos de contacto, direcciones, URLs e identificacion publica
@@ -1238,7 +1265,7 @@ def _load_nmt_bundle(pair: tuple[str, str], config: dict, root: Path) -> dict | 
     else:
         return None
 
-    if len(_NMT_BUNDLE_CACHE) >= 4:
+    if len(_NMT_BUNDLE_CACHE) >= 8:
         _NMT_BUNDLE_CACHE.clear()
     _NMT_BUNDLE_CACHE[cache_key] = bundle
     return bundle
@@ -1316,14 +1343,23 @@ def _looks_like_proper_person_name(text: str, allow_all_caps: bool = False) -> b
             return False
         if tok.lower() in _NAME_PARTICLES and (0 < idx < len(raw_words) - 1 or (tok[:1].isupper() and len(raw_words) >= 3 and idx < len(raw_words) - 1)):
             continue
-        if re.fullmatch(r"[A-ZÁÉÍÓÚÜÑ]\.", tok):
+        if len(tok) == 2 and tok[0].isalpha() and tok[0].isupper() and tok[1] == ".":
             continue
-        if re.fullmatch(r"[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ'\-]{1,22}", tok):
+        if (
+            2 <= len(tok) <= 23
+            and tok[0].isalpha()
+            and tok[0].isupper()
+            and all(ch.isalpha() or ch in "'-’" for ch in tok[1:])
+        ):
             full_word_count += 1
             continue
         return False
 
-    if full_word_count < 1 or (len(raw_words) == 2 and full_word_count < 2 and not re.fullmatch(r"[A-ZÁÉÍÓÚÜÑ]\.", raw_words[0])):
+    if full_word_count < 1 or (
+        len(raw_words) == 2
+        and full_word_count < 2
+        and not (len(raw_words[0]) == 2 and raw_words[0][0].isalpha() and raw_words[0][0].isupper() and raw_words[0][1] == ".")
+    ):
         return False
     if not allow_all_caps:
         if not any(ch.islower() for tok in raw_words for ch in tok):
@@ -1499,7 +1535,7 @@ def _is_protected_single_item(item: str) -> bool:
         residual = " ".join(buf)
         # Remover conectores menores de contacto ("de", "en", "y", "tel", "dir", etc.)
         residual_words = [
-            w for w in re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,}", residual)
+            w for w in re.findall(r"[^\W\d_]{2,}", residual, re.UNICODE)
             if w.lower() not in {
                 "de", "del", "la", "las", "el", "los", "en", "y", "o", "or", "and", "at", "by", "via",
                 "tel", "cel", "fax", "pbx", "ext", "dir", "web", "url", "mail", "email", "nit", "rut",
@@ -1632,16 +1668,20 @@ _RECASE_SMALL_WORDS = frozenset({
 })
 
 
-def _normalize_nmt_decoded(decoded: str) -> str:
+def _normalize_nmt_decoded(decoded: str, dst_lang: str = "") -> str:
     fixed = _SPACED_HTML_ENTITY_RE.sub(lambda m: f"&{m.group(1).lower()};", decoded)
     fixed = html.unescape(fixed)
     fixed = re.sub(r"\s+(['’])(s|t|re|ve|m|ll|d)\b", r"\1\2", fixed, flags=re.IGNORECASE)
-    fixed = re.sub(r"([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])\s*'\s+s\b", r"\1's", fixed)
+    fixed = re.sub(r"([^\W\d_])\s*'\s+s\b", r"\1's", fixed, flags=re.UNICODE)
+    if dst_lang in ("zh", "ja"):
+        # Eliminar espacios espurios generados por subpalabras entre ideogramas y puntuacion CJK
+        cjk_rng = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff。、，；：！？（）「」『』【】"
+        fixed = re.sub(rf"(?<=[{cjk_rng}])\s+(?=[{cjk_rng}])", "", fixed)
     return fixed.strip()
 
 
-def _smart_recase_from_source(src: str, dec: str) -> str:
-    if not dec:
+def _smart_recase_from_source(src: str, dec: str, dst_lang: str = "") -> str:
+    if not dec or dst_lang in _UNICASE_LANGS:
         return dec
     src_words = [w for w in src.split() if any(c.isalpha() for c in w)]
     cap_count = sum(1 for w in src_words if w[:1].isupper())
@@ -1680,9 +1720,11 @@ def _split_long_clause(sent: str, max_len: int = 360) -> list[tuple[str, str]]:
         return grouped
 
     out: list[tuple[str, str]] = []
-    for semi_part, semi_join in _split_by_sep(s, "; "):
+    semi_sep = "；" if ("；" in s and "; " not in s) else "; "
+    comma_sep = "，" if ("，" in s and ", " not in s) else ", "
+    for semi_part, semi_join in _split_by_sep(s, semi_sep):
         if len(semi_part) > max_len:
-            comma_parts = _split_by_sep(semi_part, ", ")
+            comma_parts = _split_by_sep(semi_part, comma_sep)
             for c_idx, (c_txt, c_join) in enumerate(comma_parts):
                 final_join = semi_join if c_idx == len(comma_parts) - 1 else c_join
                 out.append((c_txt, final_join))
@@ -1691,18 +1733,8 @@ def _split_long_clause(sent: str, max_len: int = 360) -> list[tuple[str, str]]:
     return [(txt, j) for txt, j in out if txt]
 
 
-def _translate_with_ctranslate2(
-    texts: list[str],
-    pair: tuple[str, str],
-    config: dict,
-    root: Path,
-    near_sig_flags: list[bool] | None = None,
-) -> list[str] | None:
-    bundle = _load_nmt_bundle(pair, config, root)
-    if bundle is None:
-        return None
-    flags_list = near_sig_flags if (near_sig_flags and len(near_sig_flags) == len(texts)) else [False] * len(texts)
-
+def _decode_nmt_sentences(sent_list: list[str], bundle: dict, dst_lang: str) -> dict[str, str]:
+    """Ejecuta decodificacion por lotes sobre un bundle CTranslate2 con reintentos anti-truncamiento/eco."""
     def _decode_chunk(chunk: list[str], beam_size: int = 2, max_dec: int = 512, rep_pen: float = 1.08) -> list[str]:
         translator = bundle["translator"]
         if bundle["kind"] == "sp":
@@ -1712,7 +1744,7 @@ def _translate_with_ctranslate2(
                 toks, beam_size=beam_size, max_decoding_length=max_dec, repetition_penalty=rep_pen,
             )
             return [
-                (_normalize_nmt_decoded(sp.decode(hyp.hypotheses[0])) if hyp.hypotheses else s) or s
+                (_normalize_nmt_decoded(sp.decode(hyp.hypotheses[0]), dst_lang) if hyp.hypotheses else s) or s
                 for s, hyp in zip(chunk, res)
             ]
         bpe = bundle["bpe"]
@@ -1732,51 +1764,94 @@ def _translate_with_ctranslate2(
                 continue
             out_toks = [t for t in hyp.hypotheses[0] if t not in ("<s>", "</s>", "<unk>")]
             joined = "".join(t[:-2] if t.endswith("@@") else (t + " ") for t in out_toks).strip()
-            dec = _normalize_nmt_decoded(md.detokenize(joined.split(), unescape=True))
+            dec = _normalize_nmt_decoded(md.detokenize(joined.split(), unescape=True), dst_lang)
             decoded_list.append(dec or s)
         return decoded_list
 
-    def _run_batch_sentences(sent_list: list[str]) -> dict[str, str]:
-        translated_map: dict[str, str] = {}
-        if not sent_list:
-            return translated_map
-        short_retries: list[str] = []
-        echo_retries: list[str] = []
-        for i in range(0, len(sent_list), 48):
-            chunk = sent_list[i : i + 48]
-            for src_s, dec in zip(chunk, _decode_chunk(chunk, beam_size=2, max_dec=512, rep_pen=1.08)):
-                translated_map[src_s] = dec
-                if len(src_s) >= 35 and len(dec) < max(8, int(len(src_s) * 0.22)):
-                    short_retries.append(src_s)
-                elif (
-                    _TRANSLATABLE_LETTER_RE.search(src_s)
-                    and dec.strip().lower() == src_s.strip().lower()
-                    and len(src_s.split()) <= 10
-                    and not _is_protected_single_item(src_s)
-                    and not _looks_like_proper_person_name(src_s, allow_all_caps=True)
-                ):
-                    echo_retries.append(src_s)
-
-        if short_retries:
-            for src_s, retried in zip(short_retries, _decode_chunk(short_retries, beam_size=1, max_dec=640, rep_pen=1.0)):
-                cur = translated_map.get(src_s, src_s)
-                if len(retried) > len(cur):
-                    translated_map[src_s] = retried
-                if len(translated_map[src_s]) < max(6, int(len(src_s) * 0.14)):
-                    translated_map[src_s] = src_s
-
-        if echo_retries:
-            low_inputs = [s.lower() for s in echo_retries]
-            for src_s, retried in zip(echo_retries, _decode_chunk(low_inputs, beam_size=2, max_dec=256, rep_pen=1.05)):
-                if retried.strip().lower() != src_s.strip().lower() and _TRANSLATABLE_LETTER_RE.search(retried):
-                    translated_map[src_s] = _smart_recase_from_source(src_s, retried)
-
-        # Preservar puntuacion terminal explicita cuando el modelo la omite al final de oracion completa
-        for src_s, dec in list(translated_map.items()):
-            s_end = src_s.rstrip()[-1:]
-            if len(src_s) >= 20 and s_end in ".!?" and dec and dec[-1] not in ".!?:;":
-                translated_map[src_s] = f"{dec}{s_end}"
+    translated_map: dict[str, str] = {}
+    if not sent_list:
         return translated_map
+    short_retries: list[str] = []
+    echo_retries: list[str] = []
+    for i in range(0, len(sent_list), 48):
+        chunk = sent_list[i : i + 48]
+        for src_s, dec in zip(chunk, _decode_chunk(chunk, beam_size=2, max_dec=512, rep_pen=1.08)):
+            translated_map[src_s] = dec
+            if len(src_s) >= 35 and len(dec) < max(8, int(len(src_s) * 0.22)):
+                short_retries.append(src_s)
+            elif (
+                _TRANSLATABLE_LETTER_RE.search(src_s)
+                and dec.strip().lower() == src_s.strip().lower()
+                and len(src_s.split()) <= 10
+                and not _is_protected_single_item(src_s)
+                and not _looks_like_proper_person_name(src_s, allow_all_caps=True)
+            ):
+                echo_retries.append(src_s)
+
+    if short_retries:
+        for src_s, retried in zip(short_retries, _decode_chunk(short_retries, beam_size=1, max_dec=640, rep_pen=1.0)):
+            cur = translated_map.get(src_s, src_s)
+            if len(retried) > len(cur):
+                translated_map[src_s] = retried
+            if len(translated_map[src_s]) < max(6, int(len(src_s) * 0.14)):
+                translated_map[src_s] = src_s
+
+    if echo_retries:
+        low_inputs = [s.lower() for s in echo_retries]
+        for src_s, retried in zip(echo_retries, _decode_chunk(low_inputs, beam_size=2, max_dec=256, rep_pen=1.05)):
+            if retried.strip().lower() != src_s.strip().lower() and _TRANSLATABLE_LETTER_RE.search(retried):
+                translated_map[src_s] = _smart_recase_from_source(src_s, retried, dst_lang=dst_lang)
+
+    # Preservar puntuacion terminal explicita cuando el modelo la omite al final de oracion completa
+    for src_s, dec in list(translated_map.items()):
+        s_end = src_s.rstrip()[-1:]
+        if len(src_s) >= 20 and s_end in ".!?" and dec and dec[-1] not in ".!?:;。！？؟":
+            translated_map[src_s] = f"{dec}{s_end}"
+    return translated_map
+
+
+def _translate_nmt_route(
+    texts: list[str],
+    pair: tuple[str, str],
+    config: dict,
+    root: Path,
+    near_sig_flags: list[bool] | None = None,
+) -> tuple[list[str], str] | None:
+    """Traduce via NMT directo o pivote seguro en ingles (src -> en -> dst) preservando entidades."""
+    src_lang, dst_lang = pair[0].lower()[:2], pair[1].lower()[:2]
+    direct_bundle = _load_nmt_bundle((src_lang, dst_lang), config, root)
+    pivot_bundles: tuple[dict, dict] | None = None
+    mode_tag = f"nmt_offline_{src_lang}_{dst_lang}"
+
+    if direct_bundle is None and src_lang != "en" and dst_lang != "en":
+        hop1 = _load_nmt_bundle((src_lang, "en"), config, root)
+        hop2 = _load_nmt_bundle(("en", dst_lang), config, root) if hop1 is not None else None
+        if hop1 is not None and hop2 is not None:
+            pivot_bundles = (hop1, hop2)
+            mode_tag = f"nmt_offline_pivot_{src_lang}_en_{dst_lang}"
+
+    if direct_bundle is None and pivot_bundles is None:
+        return None
+
+    flags_list = near_sig_flags if (near_sig_flags and len(near_sig_flags) == len(texts)) else [False] * len(texts)
+
+    def _run_batch_sentences(sent_list: list[str]) -> dict[str, str]:
+        if not sent_list:
+            return {}
+        if direct_bundle is not None:
+            return _decode_nmt_sentences(sent_list, direct_bundle, dst_lang)
+        hop1_bundle, hop2_bundle = pivot_bundles  # type: ignore[misc]
+        hop1_map = _decode_nmt_sentences(sent_list, hop1_bundle, "en")
+        en_unique = list({
+            en_txt: None
+            for en_txt in hop1_map.values()
+            if en_txt and not _should_skip_translation(en_txt)
+        }.keys())
+        hop2_map = _decode_nmt_sentences(en_unique, hop2_bundle, dst_lang)
+        return {
+            src_s: hop2_map.get(hop1_map.get(src_s, src_s), hop1_map.get(src_s, src_s))
+            for src_s in sent_list
+        }
 
     plans: list[dict] = []
     unique_sentences: dict[str, None] = {}
@@ -1817,15 +1892,14 @@ def _translate_with_ctranslate2(
         buf: list[str] = []
         for idx, (s_key, joiner) in enumerate(entries):
             tr_c = translated_map.get(s_key, s_key).strip()
-            if joiner in ("; ", ", "):
-                tr_c = tr_c.rstrip(";, ")
+            if joiner in ("; ", ", ", "；", "，"):
+                tr_c = tr_c.rstrip(";,；， ")
                 buf.append(f"{tr_c}{joiner}")
             else:
-                buf.append(tr_c + (" " if idx < len(entries) - 1 else ""))
+                sep = "" if (dst_lang in ("zh", "ja") and idx < len(entries) - 1) else (" " if idx < len(entries) - 1 else "")
+                buf.append(tr_c + sep)
         return "".join(buf).strip()
 
-    # Verificar que todos los marcadores de entidades protegidas sobrevivieron; si alguno falto,
-    # traducir los fragmentos textuales alrededor de las entidades para preservarlas al 100%.
     fallback_fragments: dict[str, None] = {}
     fallback_needed: list[int] = []
     for p_idx, plan in enumerate(plans):
@@ -1859,6 +1933,7 @@ def _translate_with_ctranslate2(
     if fallback_fragments:
         translated_map.update(_run_batch_sentences(list(fallback_fragments.keys())))
 
+    apply_upper = dst_lang not in _UNICASE_LANGS
     out_texts: list[str] = []
     for p_idx, plan in enumerate(plans):
         if plan["skip"]:
@@ -1875,7 +1950,7 @@ def _translate_with_ctranslate2(
                 frag = part.strip()
                 frag_in = frag.capitalize() if plan["all_caps"] else frag
                 tr_frag = frag if _should_skip_translation(frag_in) else translated_map.get(frag_in, frag)
-                if plan["all_caps"]:
+                if plan["all_caps"] and apply_upper:
                     tr_frag = tr_frag.upper()
                 rebuilt_parts.append(f"{lead_sp}{tr_frag}{trail_sp}")
             body = re.sub(r"[ \t]{2,}", " ", "".join(rebuilt_parts)).strip()
@@ -1883,12 +1958,23 @@ def _translate_with_ctranslate2(
             continue
 
         body = _join_clauses(plan["clause_entries"])
-        if plan["all_caps"]:
+        if plan["all_caps"] and apply_upper:
             body = body.upper()
         if plan["masks"]:
             body = _restore_protected_entities(body, plan["masks"])
         out_texts.append(f"{plan['prefix']}{body}{plan['suffix']}")
-    return out_texts
+    return out_texts, mode_tag
+
+
+def _translate_with_ctranslate2(
+    texts: list[str],
+    pair: tuple[str, str],
+    config: dict,
+    root: Path,
+    near_sig_flags: list[bool] | None = None,
+) -> list[str] | None:
+    routed = _translate_nmt_route(texts, pair, config, root, near_sig_flags=near_sig_flags)
+    return routed[0] if routed is not None else None
 
 
 def _translate_via_ai_chunks(
@@ -1899,6 +1985,10 @@ def _translate_via_ai_chunks(
     kind, _ = active_ai_target(config)
     if kind == "none" or not texts:
         return None
+    src_info = TRANSLATION_LANGUAGE_BY_CODE.get(pair[0])
+    dst_info = TRANSLATION_LANGUAGE_BY_CODE.get(pair[1])
+    src_label = f"{src_info['name']} ({pair[0]})" if src_info else pair[0]
+    dst_label = f"{dst_info['name']} ({pair[1]})" if dst_info else pair[1]
     out: list[str] = []
     backend_tag = kind
     for i in range(0, len(texts), 20):
@@ -1906,10 +1996,11 @@ def _translate_via_ai_chunks(
         payload = json.dumps(chunk, ensure_ascii=False)
         ai_res = call_ai_backend(
             (
-                f"Traduce cada elemento del arreglo JSON del idioma '{pair[0]}' al idioma '{pair[1]}'. "
-                f"Devuelve EXCLUSIVAMENTE un arreglo JSON valido de exactamente {len(chunk)} strings:\n{payload}"
+                f"Traduce con fidelidad gramatical y terminológica cada elemento del arreglo JSON desde {src_label} hacia {dst_label}. "
+                f"Conserva intactos los códigos numéricos marcadores, abreviaturas técnicas y formato. "
+                f"Devuelve EXCLUSIVAMENTE un arreglo JSON válido de exactamente {len(chunk)} strings:\n{payload}"
             ),
-            "Traductor tecnico preciso. Responde solo con el arreglo JSON resultante, sin texto extra.",
+            "Traductor técnico multilingüe preciso. Responde solo con el arreglo JSON resultante, sin texto extra.",
             config,
             timeout=30,
         )
@@ -1995,10 +2086,9 @@ def _translate_offline_or_ai(
             ]
 
     if translated_pending is None and engine_pref in ("auto", "nmt"):
-        nmt_out = _translate_with_ctranslate2(pending_texts, pair, config, root, near_sig_flags=pending_near_sig)
-        if nmt_out is not None:
-            translated_pending = nmt_out
-            mode_used = f"nmt_offline_{pair[0]}_{pair[1]}"
+        nmt_routed = _translate_nmt_route(pending_texts, pair, config, root, near_sig_flags=pending_near_sig)
+        if nmt_routed is not None:
+            translated_pending, mode_used = nmt_routed
 
     if translated_pending is None:
         glossary = _OFFLINE_GLOSSARY.get(pair, {})
@@ -2966,6 +3056,95 @@ def _fit_translated_text_in_box(
     return min_size
 
 
+def _fit_complex_script_htmlbox(
+    page: pdf.Page,
+    tight_rect: pdf.Rect,
+    max_rect: pdf.Rect,
+    text: str,
+    dst_lang: str,
+    base_size: float,
+    color: tuple[float, float, float],
+    align: int = pdf.TEXT_ALIGN_LEFT,
+    bold: bool = False,
+    italic: bool = False,
+    min_size: float = 4.5,
+    expand_rect: pdf.Rect | None = None,
+) -> float:
+    """Renderiza scripts complejos (CJK, arabe RTL, devanagari) con HarfBuzz/FriBidi sin mutilar glifos."""
+    base = max(min_size, min(36.0, float(base_size)))
+    r_hex = "#{:02x}{:02x}{:02x}".format(
+        max(0, min(255, int(round(color[0] * 255)))),
+        max(0, min(255, int(round(color[1] * 255)))),
+        max(0, min(255, int(round(color[2] * 255)))),
+    )
+    font_rules: list[str] = []
+    family_stack: list[str] = []
+    archive = pdf.Archive(str(WINDOWS_FONTS_DIR)) if WINDOWS_FONTS_DIR.is_dir() else None
+    if archive is not None:
+        for fam, fname in _COMPLEX_FONT_CANDIDATES.get(dst_lang, ()):
+            if (WINDOWS_FONTS_DIR / fname).is_file():
+                font_rules.append(f"@font-face {{ font-family: '{fam}'; src: url('{fname}'); }}")
+                family_stack.append(f"'{fam}'")
+    family_stack.append("sans-serif")
+    css_align = "center" if align == pdf.TEXT_ALIGN_CENTER else ("right" if align == pdf.TEXT_ALIGN_RIGHT else ("right" if dst_lang in _RTL_LANGS else "left"))
+    dir_attr = ' dir="rtl"' if dst_lang in _RTL_LANGS else ""
+    fw = "bold" if bold else "normal"
+    fs = "italic" if italic else "normal"
+    escaped_html = f"<div{dir_attr}>{html.escape(text)}</div>"
+    css = (
+        "\n".join(font_rules)
+        + f"\nbody {{ margin: 0; padding: 0; color: {r_hex}; font-family: {', '.join(family_stack)}; "
+        + f"font-size: {base:.2f}pt; font-weight: {fw}; font-style: {fs}; line-height: 1.15; text-align: {css_align}; }}"
+    )
+
+    def _fits_at_full(rect: pdf.Rect) -> bool:
+        try:
+            story = pdf.Story(html=escaped_html, user_css=css, archive=archive)
+            more, _ = story.place(pdf.Rect(0, 0, max(10.0, rect.width), max(10.0, rect.height)))
+            return more == 0
+        except Exception:
+            return False
+
+    chosen_rect = tight_rect
+    if not _fits_at_full(tight_rect):
+        if max_rect.height > tight_rect.height + 1.0 or max_rect.width > tight_rect.width + 1.0:
+            chosen_rect = max_rect
+        if expand_rect is not None and not _fits_at_full(chosen_rect):
+            if expand_rect.height > chosen_rect.height + 0.5 or expand_rect.width > chosen_rect.width + 0.5:
+                chosen_rect = expand_rect
+
+    _spare, scale = page.insert_htmlbox(chosen_rect, escaped_html, css=css, archive=archive)
+    if scale and scale > 0:
+        return max(min_size * 0.5, round(base * float(scale), 2))
+    return min_size
+
+
+def _has_nmt_model_files(src: str, dst: str, config: dict, root: Path) -> bool:
+    pair_dir = root / config.get("addons_dir", "addons") / "pack-nmt" / f"{src}_{dst}"
+    has_tok = (pair_dir / "sentencepiece.model").is_file() or (pair_dir / "bpe.model").is_file()
+    return (pair_dir / "model" / "model.bin").is_file() and has_tok
+
+
+def _has_nmt_route(src: str, dst: str, config: dict, root: Path) -> bool:
+    if _has_nmt_model_files(src, dst, config, root):
+        return True
+    if src != "en" and dst != "en":
+        return _has_nmt_model_files(src, "en", config, root) and _has_nmt_model_files("en", dst, config, root)
+    return False
+
+
+def _resolve_ocr_language_for_translation(src_lang: str, config: dict, root: Path) -> str:
+    lang_info = TRANSLATION_LANGUAGE_BY_CODE.get(src_lang)
+    models_dir = root / "models"
+    if lang_info:
+        tess_code = lang_info["ocr"]
+        if (models_dir / f"{tess_code}.traineddata").is_file():
+            if tess_code != "eng" and (models_dir / "eng.traineddata").is_file():
+                return f"{tess_code}+eng"
+            return tess_code
+    return str(config["ocr_language"])
+
+
 def _build_safe_redaction_rects(
     changed: list[tuple[int, dict, str]],
     units: list[dict],
@@ -3086,6 +3265,17 @@ def handle_translate_layout(
     if not isinstance(user_map, dict):
         raise ProcessingError("El mapa 'translations' debe ser un diccionario.", 400)
 
+    has_ai = engine_pref in ("auto", "ai") and active_ai_target(config)[0] != "none"
+    has_nmt = engine_pref in ("auto", "nmt") and _has_nmt_route(src_lang, dst_lang, config, root)
+    has_glossary = (src_lang, dst_lang) in _OFFLINE_GLOSSARY or engine_pref == "glossary"
+    if not user_map and not has_ai and not has_nmt and not has_glossary:
+        need = f"{src_lang},{dst_lang}" if "en" in (src_lang, dst_lang) else f"{src_lang},en,{dst_lang}"
+        raise ProcessingError(
+            f"No hay modelo NMT offline instalado para traducir '{src_lang} -> {dst_lang}'. "
+            f"Ejecuta deploy\\install-nmt.ps1 -Languages {need} (o -Languages all) o habilita un motor IA.",
+            400,
+        )
+
     overflow_warnings: list[dict] = []
     total_blocks = 0
     ocr_pages = 0
@@ -3142,8 +3332,9 @@ def handle_translate_layout(
                     ocr_ready = bool(capabilities(config, root).get("ocr"))
                 if ocr_ready:
                     pix = _render_safe_for_ocr(page)
+                    ocr_lang = _resolve_ocr_language_for_translation(src_lang, config, root)
                     ocr_bytes = pix.pdfocr_tobytes(
-                        language=config["ocr_language"],
+                        language=ocr_lang,
                         tessdata=str(root / "models"),
                     )
                     with pdf.open(stream=ocr_bytes, filetype="pdf") as ocr_doc:
@@ -3224,22 +3415,38 @@ def handle_translate_layout(
                 tight_box, max_box, expand_box = _compute_translation_boxes(
                     idx, u, units, page.rect, v_rules, h_rules, ruled_boxes, image_rects,
                 )
-                font_code = _resolve_translation_font(
-                    page, u["font"], u.get("bold", False), u.get("italic", False), font_cache,
-                )
                 color = parse_color(u["color"])
-                used_sz = _fit_translated_text_in_box(
-                    page,
-                    tight_box,
-                    max_box,
-                    tr,
-                    font_code,
-                    u["size"],
-                    color,
-                    align=u.get("align", pdf.TEXT_ALIGN_LEFT),
-                    min_size=max(4.5, u["size"] * 0.48),
-                    expand_rect=expand_box,
-                )
+                if dst_lang in _COMPLEX_SCRIPT_LANGS:
+                    used_sz = _fit_complex_script_htmlbox(
+                        page,
+                        tight_box,
+                        max_box,
+                        tr,
+                        dst_lang,
+                        u["size"],
+                        color,
+                        align=u.get("align", pdf.TEXT_ALIGN_LEFT),
+                        bold=bool(u.get("bold", False)),
+                        italic=bool(u.get("italic", False)),
+                        min_size=max(4.5, u["size"] * 0.48),
+                        expand_rect=expand_box,
+                    )
+                else:
+                    font_code = _resolve_translation_font(
+                        page, u["font"], u.get("bold", False), u.get("italic", False), font_cache,
+                    )
+                    used_sz = _fit_translated_text_in_box(
+                        page,
+                        tight_box,
+                        max_box,
+                        tr,
+                        font_code,
+                        u["size"],
+                        color,
+                        align=u.get("align", pdf.TEXT_ALIGN_LEFT),
+                        min_size=max(4.5, u["size"] * 0.48),
+                        expand_rect=expand_box,
+                    )
                 if used_sz < u["size"] * 0.78:
                     overflow_warnings.append({
                         "page": pno + 1,

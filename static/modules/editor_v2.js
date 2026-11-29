@@ -135,10 +135,39 @@
     setStatus(result.notice, "ok");
   });
 
+  const srcSel = $("v2-translate-src");
+  const dstSel = $("v2-translate-dst");
+  if (srcSel && dstSel) {
+    srcSel.addEventListener("change", () => {
+      if (dstSel.value === srcSel.value) dstSel.value = srcSel.value === "es" ? "en" : "es";
+    });
+    dstSel.addEventListener("change", () => {
+      if (srcSel.value === dstSel.value) srcSel.value = dstSel.value === "es" ? "en" : "es";
+    });
+    fetch("/api/capabilities").then((r) => (r.ok ? r.json() : null)).then((data) => {
+      const langs = data?.addons?.nmt_languages;
+      if (!Array.isArray(langs) || !langs.length) return;
+      const aiReady = Boolean(data?.addons?.loopback_slm || data?.addons?.edge_ai_opt_in);
+      const nmtReady = Boolean(data?.addons?.nmt_offline);
+      const curS = srcSel.value || "es";
+      const curD = dstSel.value || "en";
+      for (const [el, cur] of [[srcSel, curS], [dstSel, curD]]) {
+        el.replaceChildren();
+        for (const l of langs) {
+          const opt = document.createElement("option");
+          opt.value = l.code;
+          const tag = nmtReady && !aiReady && !l.nmt_ready ? " · instalar" : "";
+          opt.textContent = `${l.code.toUpperCase()} · ${l.name}${tag}`;
+          el.append(opt);
+        }
+        el.value = cur;
+      }
+    }).catch(() => {});
+  }
+
   $("v2-translate-btn")?.addEventListener("click", async () => {
-    const pair = ($("v2-translate-pair")?.value || "es_en").split("_");
-    const source_lang = pair[0] || "es";
-    const target_lang = pair[1] || "en";
+    const source_lang = $("v2-translate-src")?.value || ($("v2-translate-pair")?.value || "es_en").split("_")[0] || "es";
+    const target_lang = $("v2-translate-dst")?.value || ($("v2-translate-pair")?.value || "es_en").split("_")[1] || "en";
     const result = await runV2("translate_layout", { source_lang, target_lang });
     if (result) showResult(result.blob, result.disp, result.notice);
   });

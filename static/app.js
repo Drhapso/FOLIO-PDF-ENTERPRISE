@@ -88,7 +88,7 @@ const tools = [
   {id:"edit_reflow",name:"Motor Reflujo Inteligente",icon:"¶",category:"optimize",level:"professional",isV2:true,desc:"Reordena columnas mediante XY-Cut y repagina el texto conservando ilustraciones sin solapamientos.",detail:"Detecta columnas reales con XY-Cut y refluye texto actualizado en párrafos adaptables preservando figuras incrustadas.",io:"Entrada: .pdf · Salida: PDF refluido"},
   {id:"liquid_compile",name:"Compilador Liquid PDF",icon:"📱",category:"convert",level:"professional",isV2:true,desc:"Adapta el flujo del PDF a lectores Kindle 6\", móviles o tabletas como HTML5/PDF líquido.",detail:"Recompila documentos densos para pantallas pequeñas (Kindle 6\", móvil 320px, tablet 16:9) conservando lectura continua.",io:"Entrada: .pdf · Salida: PDF líquido o HTML5"},
   {id:"accessibility_tagger",name:"Normalizador WCAG / Audio-Tags",icon:"♿",category:"optimize",level:"professional",isV2:true,desc:"Genera /StructTreeRoot PDF/UA completo, textos alternativos y guion offline Web Speech.",detail:"Construye jerarquía lógica PDF/UA (/H1, /H2, /P, /Figure), audita accesibilidad y genera guion narrable offline.",io:"Entrada: .pdf · Salida: paquete WCAG ZIP/.pdf"},
-  {id:"translate_layout",name:"Traductor Vectorial In-Situ",icon:"🌐",category:"convert",level:"professional",isV2:true,desc:"Traduce bloques preservando las cajas de coordenadas y geometría original del documento.",detail:"Traduce español ↔ inglés con red neuronal CTranslate2 100% offline sobre párrafos completos y escaneos OCR sin mover el diseño.",io:"Entrada: .pdf (nativo o escaneado) · Salida: PDF traducido"},
+  {id:"translate_layout",name:"Traductor Vectorial In-Situ",icon:"🌐",category:"convert",level:"professional",isV2:true,desc:"Traduce bloques entre 20 idiomas preservando las cajas de coordenadas y geometría original del documento.",detail:"Traduce entre los 20 idiomas principales con red neuronal CTranslate2 100% offline (directo o puente inglés) sobre párrafos completos y escaneos OCR sin mover el diseño.",io:"Entrada: .pdf (nativo o escaneado) · Salida: PDF traducido"},
   {id:"research_link",name:"Enlazador Académico BibTeX/DOI",icon:"🎓",category:"convert",level:"professional",isV2:true,desc:"Vincula citas internas/cruzadas entre PDFs y genera paquetes .bib, .ris y CSL APA7.",detail:"Detecta DOIs y referencias [1] entre múltiples artículos PDF creando hipervínculos internos/cruzados y bibliografía estructurada.",io:"Entrada: varios .pdf/.bib · Salida: ZIP con PDFs + .bib/.ris",multiple:true,accept:".pdf,.bib"},
   {id:"forensic_audit",name:"Auditor Custodia y Corpus Local",icon:"⚖",category:"edit",level:"professional",isV2:true,desc:"Analiza historial %%EOF, firmas offline pyHanko, citas huérfanas y similitud de corpus local.",detail:"Audita revisiones incrementales, firmas digitales, referencias sin bibliografía y coincidencia textual comparada localmente.",io:"Entrada: PDF(s) y .txt · Salida: ZIP/JSON forense",multiple:true,accept:".pdf,.txt"},
   {id:"v2_pipeline_studio",name:"Pipeline Batch Sin Código →",icon:"⚙",category:"organize",level:"professional",isV2:true,desc:"Divide PDFs por regex, enruta carpetas, nombra contextualmente y compila plantillas CSV.",detail:"Abre el estudio visual sin código para encadenar reglas de división por regex, enrutamiento de carpetas y plantillas CSV masivas.",io:"Estudio dedicado: /pipeline",workspaceUrl:"/pipeline"},
@@ -276,7 +276,8 @@ function showToolTooltip(tool, card) {
     const parts = [];
     if (tool.io) parts.push(tool.io);
     if (tool.id === "translate_layout" && caps?.addons) {
-      parts.push(caps.addons.nmt_offline ? "NMT neuronal offline ES↔EN listo" : "Requiere modelo NMT u Opciones IA");
+      const readyLangs = Array.isArray(caps.addons.nmt_languages) ? caps.addons.nmt_languages.filter(l => l.nmt_ready).length : 0;
+      parts.push(caps.addons.nmt_offline ? `NMT neuronal offline (${readyLangs || 2} idiomas listos)` : "Requiere modelo NMT u Opciones IA");
     } else if (tool.requires && caps && !caps[tool.requires]) {
       parts.push("Requiere instalar motor local adicional");
     }
@@ -602,7 +603,7 @@ function openTool(tool,{keepSessionFile=false}={}) {
     : missing
       ? "Este motor aún no está disponible. Contacta al administrador para completar su instalación local."
       : missingNmt
-        ? "Modelos neuronales NMT offline (addons/pack-nmt) no detectados: se usará el glosario básico. Ejecuta deploy\\install-nmt.ps1 para traducción completa ES↔EN."
+        ? "Modelos neuronales NMT offline (addons/pack-nmt) no detectados: solo disponible glosario básico ES↔EN. Ejecuta deploy\\install-nmt.ps1 para instalar los 20 idiomas."
         : (tool.warning || "");
   $("files").accept=tool.accept || ".pdf"; $("files").multiple=Boolean(tool.multiple && !keepSessionFile);
   $("upload-limits").textContent=uploadLimits(tool);
@@ -697,28 +698,55 @@ function openTool(tool,{keepSessionFile=false}={}) {
   }
   if(tool.id==="liquid_compile") field("preset","Tamaño de pantalla objetivo",{choices:[["kindle_6","Kindle 6\""],["mobile","Móvil (320px)"],["tablet_16_9","Tablet 16:9"],["a4","A4"],["letter","Carta"]],value:"kindle_6"});
   if(tool.id==="translate_layout") {
-    field("source_lang","Idioma origen",{choices:[["es","Español"],["en","Inglés"]],value:"es"});
+    const fallbackLangs=[
+      {code:"es",name:"Español"},{code:"en",name:"Inglés"},{code:"fr",name:"Francés"},
+      {code:"pt",name:"Portugués"},{code:"de",name:"Alemán"},{code:"it",name:"Italiano"},
+      {code:"zh",name:"Chino"},{code:"ja",name:"Japonés"},{code:"ko",name:"Coreano"},
+      {code:"ru",name:"Ruso"},{code:"ar",name:"Árabe"},{code:"hi",name:"Hindi"},
+      {code:"nl",name:"Neerlandés"},{code:"pl",name:"Polaco"},{code:"tr",name:"Turco"},
+      {code:"sv",name:"Sueco"},{code:"uk",name:"Ucraniano"},{code:"vi",name:"Vietnamita"},
+      {code:"id",name:"Indonesio"},{code:"el",name:"Griego"},
+    ];
+    const langs=Array.isArray(caps?.addons?.nmt_languages) && caps.addons.nmt_languages.length
+      ? caps.addons.nmt_languages
+      : fallbackLangs;
+    const directPairs=new Set(caps?.addons?.nmt_pairs || []);
+    const reachablePairs=new Set(caps?.addons?.nmt_reachable_pairs || []);
+    const aiReady=Boolean(caps?.addons?.loopback_slm || caps?.addons?.edge_ai_opt_in);
     const nmtReady=Boolean(caps?.addons?.nmt_offline);
-    const pairs=Array.isArray(caps?.addons?.nmt_pairs) && caps.addons.nmt_pairs.length
-      ? caps.addons.nmt_pairs.map(p=>p.replace("_","→").toUpperCase()).join(", ")
-      : "ES↔EN";
-    field("target_lang","Idioma destino",{
-      choices:[["en","Inglés"],["es","Español"]],
-      value:"en",
-      hint:nmtReady
-        ? `Motor neuronal CTranslate2 100% offline activo (${pairs}). Incluye OCR automático si el PDF es un escaneo.`
-        : "Modo glosario básico (instala addons/pack-nmt con deploy\\install-nmt.ps1 para traducción neuronal completa)."
+    const langChoices=langs.map(l => {
+      const tag=(nmtReady && !aiReady && l.nmt_ready === false) ? " · requiere instalar" : "";
+      return [l.code, `${l.name} (${l.code.toUpperCase()})${tag}`];
     });
-    const srcEl=$("option-source_lang");
-    const dstEl=$("option-target_lang");
-    if(srcEl && dstEl) {
-      srcEl.addEventListener("change", () => {
-        if(dstEl.value===srcEl.value) dstEl.value=srcEl.value==="es"?"en":"es";
-      });
-      dstEl.addEventListener("change", () => {
-        if(srcEl.value===dstEl.value) srcEl.value=dstEl.value==="es"?"en":"es";
-      });
-    }
+    const srcEl=field("source_lang","Idioma origen",{choices:langChoices,value:"es"});
+    const dstEl=field("target_lang","Idioma destino",{choices:langChoices,value:"en",hint:"Cargando estado del motor..."});
+    const hintEl=dstEl.closest("label")?.querySelector("small");
+    const refreshTranslateHint=() => {
+      const s=srcEl.value, d=dstEl.value;
+      const pk=`${s}_${d}`;
+      if(!hintEl) return;
+      if(directPairs.has(pk)) {
+        hintEl.textContent=`Motor neuronal CTranslate2 100% offline directo activo (${s.toUpperCase()} → ${d.toUpperCase()}). Incluye OCR automático si el PDF es escaneado.`;
+      } else if(reachablePairs.has(pk)) {
+        hintEl.textContent=`Motor neuronal CTranslate2 100% offline activo vía puente inglés (${s.toUpperCase()} → EN → ${d.toUpperCase()}). Incluye OCR automático si el PDF es escaneado.`;
+      } else if(aiReady) {
+        hintEl.textContent=`Traducción multilingüe mediante motor IA configurado (${s.toUpperCase()} → ${d.toUpperCase()}).`;
+      } else if((s==="es" && d==="en") || (s==="en" && d==="es")) {
+        hintEl.textContent="Modo glosario básico ES↔EN (ejecuta deploy\\install-nmt.ps1 para traducción neuronal completa).";
+      } else {
+        const need=(s==="en" || d==="en") ? `${s},${d}` : `${s},en,${d}`;
+        hintEl.textContent=`Modelo offline no instalado para ${s.toUpperCase()} → ${d.toUpperCase()}. Ejecuta: powershell -ExecutionPolicy Bypass -File .\\deploy\\install-nmt.ps1 -Languages ${need}`;
+      }
+    };
+    srcEl.addEventListener("change", () => {
+      if(dstEl.value===srcEl.value) dstEl.value=srcEl.value==="es"?"en":"es";
+      refreshTranslateHint();
+    });
+    dstEl.addEventListener("change", () => {
+      if(srcEl.value===dstEl.value) srcEl.value=dstEl.value==="es"?"en":"es";
+      refreshTranslateHint();
+    });
+    refreshTranslateHint();
   }
   if(tool.id==="accessibility_tagger") field("lang","Idioma del árbol PDF/UA",{value:"es-ES"});
   if(tool.id==="anti_track") field("strip_external_uris","Eliminar también enlaces externos http/https",{type:"checkbox"});
@@ -975,7 +1003,8 @@ renderTools();
 fetch("/api/capabilities").then(response=>{if(!response.ok)throw new Error();return response.json();}).then(data=>{
   caps=data;
   featureFlags = (data && data.feature_flags && typeof data.feature_flags === "object") ? data.feature_flags : {};
-  const engines=[data.office?"Office listo":"Office pendiente",data.ocr?"OCR español/inglés listo":"OCR pendiente",data.addons?.nmt_offline?"Traducción ES↔EN offline lista":"Traducción NMT pendiente"];
+  const nmtReadyCount = Array.isArray(data.addons?.nmt_languages) ? data.addons.nmt_languages.filter(l => l.nmt_ready).length : 0;
+  const engines=[data.office?"Office listo":"Office pendiente",data.ocr?"OCR listo":"OCR pendiente",data.addons?.nmt_offline?`Traducción offline (${nmtReadyCount || 2} idiomas)`:"Traducción NMT pendiente"];
   if (data.scanners && data.scanners.available) engines.push(`Escáner listo (${data.scanners.count})`);
   const hasStaleTools=tools.some(unavailableInBackend);
   const isLanHttp = location.protocol === "http:" && !["localhost", "127.0.0.1", "::1"].includes(location.hostname);

@@ -10,6 +10,31 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+SUPPORTED_TRANSLATION_LANGUAGES: tuple[dict, ...] = (
+    {"code": "es", "name": "Español", "ocr": "spa", "rtl": False, "script": "latin"},
+    {"code": "en", "name": "Inglés", "ocr": "eng", "rtl": False, "script": "latin"},
+    {"code": "fr", "name": "Francés", "ocr": "fra", "rtl": False, "script": "latin"},
+    {"code": "pt", "name": "Portugués", "ocr": "por", "rtl": False, "script": "latin"},
+    {"code": "de", "name": "Alemán", "ocr": "deu", "rtl": False, "script": "latin"},
+    {"code": "it", "name": "Italiano", "ocr": "ita", "rtl": False, "script": "latin"},
+    {"code": "zh", "name": "Chino", "ocr": "chi_sim", "rtl": False, "script": "cjk"},
+    {"code": "ja", "name": "Japonés", "ocr": "jpn", "rtl": False, "script": "cjk"},
+    {"code": "ko", "name": "Coreano", "ocr": "kor", "rtl": False, "script": "hangul"},
+    {"code": "ru", "name": "Ruso", "ocr": "rus", "rtl": False, "script": "cyrillic"},
+    {"code": "ar", "name": "Árabe", "ocr": "ara", "rtl": True, "script": "arabic"},
+    {"code": "hi", "name": "Hindi", "ocr": "hin", "rtl": False, "script": "devanagari"},
+    {"code": "nl", "name": "Neerlandés", "ocr": "nld", "rtl": False, "script": "latin"},
+    {"code": "pl", "name": "Polaco", "ocr": "pol", "rtl": False, "script": "latin"},
+    {"code": "tr", "name": "Turco", "ocr": "tur", "rtl": False, "script": "latin"},
+    {"code": "sv", "name": "Sueco", "ocr": "swe", "rtl": False, "script": "latin"},
+    {"code": "uk", "name": "Ucraniano", "ocr": "ukr", "rtl": False, "script": "cyrillic"},
+    {"code": "vi", "name": "Vietnamita", "ocr": "vie", "rtl": False, "script": "latin"},
+    {"code": "id", "name": "Indonesio", "ocr": "ind", "rtl": False, "script": "latin"},
+    {"code": "el", "name": "Griego", "ocr": "ell", "rtl": False, "script": "greek"},
+)
+TRANSLATION_LANGUAGE_BY_CODE: dict[str, dict] = {item["code"]: item for item in SUPPORTED_TRANSLATION_LANGUAGES}
+
+
 def _has_python_package(name: str) -> bool:
     try:
         return importlib.util.find_spec(name) is not None
@@ -70,9 +95,50 @@ def discover_nmt_pairs(config: dict, root: Path) -> list[str]:
     return pairs
 
 
+def discover_nmt_routes(nmt_pairs: list[str]) -> dict:
+    """Calcula rutas directas y rutas con pivote vía inglés disponibles en pack-nmt."""
+    direct = set(nmt_pairs)
+    langs_in_pack = set(TRANSLATION_LANGUAGE_BY_CODE.keys())
+    for pair in direct:
+        if "_" in pair:
+            src, dst = pair.split("_", 1)
+            langs_in_pack.update((src, dst))
+
+    pivot: list[str] = []
+    for src in sorted(langs_in_pack):
+        for dst in sorted(langs_in_pack):
+            if src == dst:
+                continue
+            pair = f"{src}_{dst}"
+            if pair not in direct and f"{src}_en" in direct and f"en_{dst}" in direct:
+                pivot.append(pair)
+    return {
+        "direct": sorted(direct),
+        "pivot": sorted(pivot),
+        "reachable": sorted(direct | set(pivot)),
+    }
+
+
 def addons_status(config: dict, root: Path) -> dict:
     packs = discover_addon_packs(config, root)
     nmt_pairs = discover_nmt_pairs(config, root)
+    routes = discover_nmt_routes(nmt_pairs)
+    direct_set = set(nmt_pairs)
+    models_dir = root / "models"
+    nmt_languages = []
+    for item in SUPPORTED_TRANSLATION_LANGUAGES:
+        code = item["code"]
+        ocr_code = item["ocr"]
+        from_en = code == "en" or f"en_{code}" in direct_set
+        to_en = code == "en" or f"{code}_en" in direct_set
+        nmt_languages.append({
+            **item,
+            "nmt_from_en": from_en,
+            "nmt_to_en": to_en,
+            "nmt_ready": from_en and to_en,
+            "ocr_installed": (models_dir / f"{ocr_code}.traineddata").is_file(),
+        })
+
     ai_mode = config.get("ai_mode", "disabled")
     loopback_url = config.get("ai_loopback_url", "").strip()
     edge_endpoint = config.get("ai_edge_endpoint", "").strip()
@@ -87,6 +153,9 @@ def addons_status(config: dict, root: Path) -> dict:
         "ctranslate2": _has_python_package("ctranslate2") or bool(nmt_pairs),
         "nmt_offline": bool(nmt_pairs),
         "nmt_pairs": nmt_pairs,
+        "nmt_pivot_pairs": routes["pivot"],
+        "nmt_reachable_pairs": routes["reachable"],
+        "nmt_languages": nmt_languages,
         "fonttools": _has_python_package("fontTools"),
         "piper_tts": bool(shutil.which("piper")) or _has_python_package("piper") or "pack-tts" in packs,
         "jbig2_lossless": bool(shutil.which("jbig2") or shutil.which("jbig2enc")) or "pack-jbig2" in packs,

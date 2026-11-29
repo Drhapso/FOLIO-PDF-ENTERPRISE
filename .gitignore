@@ -6,9 +6,9 @@ instance/
 runtime/
 config/site_config.json
 models/*.traineddata
-addons/pack-nmt/en_es/
-addons/pack-nmt/es_en/
+addons/pack-nmt/*/
 addons/pack-nmt/*.argosmodel
+addons/pack-nmt/*.stage/
 *.log
 .pytest_cache/
 build/
