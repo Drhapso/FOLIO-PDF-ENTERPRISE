@@ -1,14 +1,14 @@
 {
-  "app_version": "3.2.0",
-  "channel": "stable",
-  "update_source": "github",
-  "manifest_url": "",
-  "portable_package_url": "https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file",
-  "allowed_hosts": [
-    "drive.google.com",
-    "mediafire.com"
-  ],
-  "github_repo": "Drhapso/FOLIO-PDF-ENTERPRISE",
-  "manifest_asset": "manifest.json",
-  "public_key_b64": ""
+    "app_version":  "3.2.2",
+    "channel":  "stable",
+    "update_source":  "github",
+    "manifest_url":  "",
+    "portable_package_url":  "https://www.mediafire.com/file/d5dkmgudh5okvl3/eva-core-win64.zip/file",
+    "allowed_hosts":  [
+                          "drive.google.com",
+                          "mediafire.com"
+                      ],
+    "github_repo":  "Drhapso/FOLIO-PDF-ENTERPRISE",
+    "manifest_asset":  "manifest.json",
+    "public_key_b64":  ""
 }
